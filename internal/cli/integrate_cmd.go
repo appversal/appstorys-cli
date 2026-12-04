@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/appversal/appstorys-cli/internal/extract"
 	"github.com/appversal/appstorys-cli/internal/output"
 	"github.com/appversal/appstorys-cli/internal/patch"
 	"github.com/appversal/appstorys-cli/internal/project"
@@ -35,41 +36,15 @@ func newIntegrateCmd() *cobra.Command {
 
 			var suggestions []suggest.Suggestion
 			for _, info := range supported {
-				switch info.Platform {
-				case project.Android:
-					sites, err := scanPlatform(app, info)
-					if err != nil {
-						return err
-					}
-					s, err := planIntegrateAndroid(app, sites)
-					if err != nil {
-						return err
-					}
-					suggestions = append(suggestions, s...)
-				case project.ReactNative:
-					sites, err := scanPlatform(app, info)
-					if err != nil {
-						return err
-					}
-					s, err := planIntegrateReactNative(app, sites)
-					if err != nil {
-						return err
-					}
-					suggestions = append(suggestions, s...)
-				case project.Flutter:
-					sites, err := scanPlatform(app, info)
-					if err != nil {
-						return err
-					}
-					s, err := planIntegrateFlutter(app, sites)
-					if err != nil {
-						return err
-					}
-					suggestions = append(suggestions, s...)
-				default:
-					return &CLIError{Code: ExitProjectUnsupported, Err: fmt.Errorf(
-						"integrate doesn't support %s yet (only android, react-native and flutter are implemented so far)", info.Platform)}
+				sites, err := scanPlatform(app, info)
+				if err != nil {
+					return err
 				}
+				s, err := integratePlatform(app, info, sites)
+				if err != nil {
+					return err
+				}
+				suggestions = append(suggestions, s...)
 			}
 
 			suggestions, err = filterSuggestions(suggestions, only, minConfidence, suggestionID)
@@ -135,6 +110,23 @@ func newIntegrateCmd() *cobra.Command {
 // first: a paired edit (e.g. integrate's <AppStorys.Screen> open/close
 // tags) shares one ID on purpose, since applying just one half would
 // leave broken JSX.
+// integratePlatform plans integrate's suggestions for one detected
+// platform over its already-scanned call sites. It's shared by
+// `integrate` and `status`.
+func integratePlatform(app *App, info project.ProjectInfo, sites []extract.CallSite) ([]suggest.Suggestion, error) {
+	switch info.Platform {
+	case project.Android:
+		return planIntegrateAndroid(app, sites)
+	case project.ReactNative:
+		return planIntegrateReactNative(app, sites)
+	case project.Flutter:
+		return planIntegrateFlutter(app, sites)
+	default:
+		return nil, &CLIError{Code: ExitProjectUnsupported, Err: fmt.Errorf(
+			"integrate doesn't support %s yet (only android, react-native and flutter are implemented so far)", info.Platform)}
+	}
+}
+
 func filterSuggestions(suggestions []suggest.Suggestion, only string, minConfidence float64, id string) ([]suggest.Suggestion, error) {
 	if id != "" {
 		var matched []suggest.Suggestion

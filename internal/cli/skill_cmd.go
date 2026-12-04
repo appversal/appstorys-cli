@@ -113,6 +113,11 @@ func skillOptions() (skill.Options, error) {
 		Symbols:    maps,
 		Outputs: []skill.Output{
 			{
+				Command:     "status --format json",
+				Description: "The integration checklist: dependency, init, screen and lint checks in the order to fix them. Exit code 1 when any check's `Status` is `fail`. `Complete` is true only when nothing fails, is unknown or is skipped.",
+				Payload:     StatusReport{},
+			},
+			{
 				Command:     "scan --format json",
 				Description: "Every recognized SDK call site, sorted by file then line (`--group-by name` sorts by name). Narrow it with `--kind`, `--name` and `--platform`.",
 				Payload:     []extract.CallSite{},
@@ -156,6 +161,22 @@ func skillOptions() (skill.Options, error) {
 			"CallSite.Position":   "Widget position(s), comma-joined when a screen call lists several",
 			"CallSite.Platform":   "`android`, `flutter`, `react-native` or `ios`",
 
+			"StatusReport.CLIVersion": "The CLI version that produced the report",
+			"StatusReport.Platforms":  "Platforms checked",
+			"StatusReport.Complete":   "True only when no check is `fail`, `unknown` or `skip`",
+			"StatusReport.Summary":    "Check counts by status",
+			"StatusReport.Checks":     "The checklist, in the order to work through it",
+
+			"StatusCheck.ID":       "Stable across runs: `sdk.dependency`, `init.present`, `init.single`, `init.location`, `screens.discovered`, `screen.tracked:<screen>`, `screen.overlay:<screen>`, `lint` or `lint.<rule>[:<name>]`. A repeated ID gets `#2`, `#3`",
+			"StatusCheck.Platform": "`android`, `flutter` or `react-native`",
+			"StatusCheck.Status":   "`pass`, `fail`, `warn`, `unknown` (the CLI couldn't tell; never treat as a pass) or `skip` (needs an earlier check to pass first)",
+			"StatusCheck.Title":    "What the check verifies",
+			"StatusCheck.Reason":   "Why it isn't `pass`; for `screens.discovered`, how many screens were found and from what",
+			"StatusCheck.File":     "Relative path of the evidence, or empty",
+			"StatusCheck.Line":     "1-based; 0 when no line applies",
+			"StatusCheck.Next":     "A command that previews the fix (it writes nothing); empty when there is none",
+			"StatusCheck.Manual":   "What to do by hand, or how to follow up on `Next`",
+
 			"Finding.RuleID":   "For example `reserved-event-name`",
 			"Finding.Severity": "`error`, `warning` or `info`",
 			"Finding.Message":  "Human-readable explanation",
@@ -193,11 +214,11 @@ func skillOptions() (skill.Options, error) {
 		},
 		ExitCodes: []skill.ExitCode{
 			{Code: ExitOK, Meaning: "Success; no findings at or above the threshold"},
-			{Code: ExitFindings, Meaning: "`lint`, `validate` or `doctor` found errors or failing checks (their output has the details)"},
+			{Code: ExitFindings, Meaning: "`status`, `lint`, `validate` or `doctor` found errors or failing checks (their output has the details)"},
 			{Code: ExitUsageOrConfig, Meaning: "Usage or config error (bad flag, bad value, unreadable config)"},
 			{Code: ExitProjectUnsupported, Meaning: "No project detected under `--root`, or its platform isn't supported by that command (iOS isn't supported yet)"},
 			{Code: ExitRegistrationFailed, Meaning: "Registration failed; unused in this version, which has no `events register`"},
-			{Code: ExitRefused, Meaning: "Refused to write: dirty git tree for `--apply`, or an existing file differs for `skill export` without `--force`"},
+			{Code: ExitRefused, Meaning: "Refused: dirty git tree for `--apply`, an existing file differs for `skill export` without `--force`, or the repo is linked to a different app than the logged-in account"},
 		},
 	}, nil
 }

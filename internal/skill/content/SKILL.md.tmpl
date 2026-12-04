@@ -15,6 +15,7 @@ Read the reference for the project's platform before changing anything: `referen
 
 ## Hard rules
 
+- Never run `appstorys-cli link` or `appstorys-cli unlink`; they log the developer in and out.
 - Never run `events register`, and never try to simulate a terminal, pipe input or otherwise get around a refusal. Registration is the developer's action alone.
 - Never read `.env*`, `local.properties`, keystores, signing configs, `google-services.json`, `GoogleService-Info.plist` or `Info.plist` values. Never write a real API token into source, and never ask the developer to paste one into the chat. Generated init calls reference a build-time value; the developer supplies it.
 - Never edit `project.pbxproj`. Print the manual Xcode steps instead.
@@ -34,26 +35,37 @@ Read the reference for the project's platform before changing anything: `referen
 
 ### 2. Audit
 
-1. Run `appstorys-cli doctor --format json`. Exit code 1 only means some check failed, which is the normal reason to be here. Exit code 3 means no supported project was found; for iOS, follow `reference/ios.md` instead of the rest of this workflow.
-2. Run `appstorys-cli lint --format json` for tracking mistakes (reserved event names, near-duplicate names, personal-data property keys, and so on).
-3. Run `appstorys-cli scan --format json` when you need the full inventory of init, screen, event, overlay-host, placement and tag call sites.
+1. Run `appstorys-cli status --format json`. It is the integration checklist: the SDK dependency, init, every screen it can discover, and lint, in the order to fix them. Exit code 1 only means some check failed, which is the normal reason to be here. Exit code 3 means no supported project was found; for iOS, follow `reference/ios.md` instead of the rest of this workflow.
+2. `appstorys-cli doctor --format json` and `appstorys-cli lint --format json` give the same findings in more detail when you need it. Run `appstorys-cli scan --format json` when you need the full inventory of init, screen, event, overlay-host, placement and tag call sites.
 
-### 3. Fix in this order: init, overlay host, screen tracking
+### 3. Work through the checklist from the top
 
-1. **Init.** If the doctor `init` row fails because no init call exists, run `appstorys-cli init` (it prints a diff and writes nothing). Show it, and after approval run `appstorys-cli init --apply`. Relay its "Still needed manually" lines: dependency and build wiring the CLI does not do for that platform. If an init call exists but is in the wrong place, the CLI will not move it; explain what the doctor row says and propose the edit to the developer instead.
-2. **Overlay host and screen tracking.** Run `appstorys-cli integrate --format json` to list suggestions. For each one, handle overlay-host suggestions before screen suggestions:
-   1. `appstorys-cli integrate --suggestion <id> --diff` and show the diff.
-   2. For a `screen` suggestion, `Requires` contains "confirm screen name". The proposed name is in the diff. Ask the developer to confirm or change it. If they choose another name, apply, then edit the literal by hand.
-   3. `appstorys-cli integrate --suggestion <id> --apply` after approval.
-   4. Re-run `appstorys-cli integrate --format json` before the next one: byte offsets shift after an edit, but IDs stay stable. A paired edit (for example an opening and closing JSX tag) appears as several entries sharing one ID and is always applied together.
-3. **Inline placements** (stories, widgets, and so on) are product decisions. Insert one only where the developer names the exact location: `appstorys-cli integrate placement --kind widget --position <position> --at <file:line>` shows the diff, and adding `--apply` writes it. It inserts before the given line, so check the result compiles in that spot.
-4. **Events.** The CLI does not generate event call sites in this version. If the developer wants events tracked, ask which flows matter and what the events should be called, then add the calls by hand where they say, using the event symbol in the platform reference. Use literal names, avoid reserved names, avoid personal-data property keys, and then run `appstorys-cli lint` again.
+Take each check whose `Status` is not `pass`, in the order listed (dependency, then init, then screens, then lint):
+
+- **`fail` with a `Next` command.** `Next` only previews the fix and writes nothing. Run it and show the developer the diff. After approval, run it again with `--apply`: for `appstorys-cli integrate --suggestion <id> --diff`, replace `--diff` with `--apply`; for `appstorys-cli init`, add `--apply`.
+- **`fail` without `Next`.** The CLI has no safe edit. Follow `Manual`, propose the edit to the developer, and make it only after they approve.
+- **`warn`.** Explain `Reason` to the developer and let them decide. A version mismatch on `sdk.dependency` means every other check may be wrong, so raise it first.
+- **`unknown`.** The CLI couldn't tell. Never treat it as a pass. Tell the developer what has to be confirmed by hand. `screens.discovered` being `unknown` means no screen was checked at all.
+- **`skip`.** It depends on an earlier check and resolves once that one passes.
+
+After every applied change, re-run `appstorys-cli status --format json` before the next fix. Check IDs stay the same, but the `Next` commands can change because byte offsets shift after an edit.
+
+Specifics:
+
+1. **Init.** `appstorys-cli init --apply` prints "Still needed manually" lines: dependency and build wiring the CLI does not do for that platform. Relay them. If an init call exists in the wrong place (`init.location`), the CLI will not move it; explain the reason and propose the edit instead.
+2. **Screens.** For a `screen` suggestion, `appstorys-cli integrate --format json` shows "confirm screen name" in `Requires`, and the proposed name is in the diff. Ask the developer to confirm or change it before applying. If they choose another name, apply, then edit the literal by hand. A paired edit (for example an opening and closing JSX tag) shares one ID and is always applied together.
+3. **Inline placements** (stories, widgets, and so on) are product decisions and are not on the checklist. Insert one only where the developer names the exact location: `appstorys-cli integrate placement --kind widget --position <position> --at <file:line>` shows the diff, and adding `--apply` writes it. It inserts before the given line, so check the result compiles in that spot.
+4. **Events.** The CLI does not generate event call sites in this version. If the developer wants events tracked, ask which flows matter and what the events should be called, then add the calls by hand where they say, using the event symbol in the platform reference. Use literal names, avoid reserved names, avoid personal-data property keys, and then run `appstorys-cli status` again.
 
 ### 4. Verify
 
-Re-run `appstorys-cli lint --format json` and `appstorys-cli doctor --format json` until they are clean or only failures remain that this CLI cannot fix. `appstorys-cli validate` is the CI-style gate (`--fail-on warning` makes warnings fail too). Report every remaining failure and the platform reference's explanation of why it is left manual.
+The integration is done when `appstorys-cli status --format json` reports `Complete: true`. Otherwise, stop when only checks remain that the CLI cannot fix, and report each one with its `ID`, `Status` and `Reason`, plus the platform reference's explanation of why it is left manual. `appstorys-cli validate` is the CI-style lint gate (`--fail-on warning` makes warnings fail too).
 
-### 5. Hand off registration
+### 5. Report progress to the dashboard
+
+If `.appstorys-cli.yaml` has a `link:` section, run `appstorys-cli status --push --actor agent` after each round of fixes, so the developer's dashboard shows the current checklist. It sends check results with file paths and the branch name hashed, never source code. A push warning doesn't change the result of the checks. If the repo isn't linked, tell the developer they can run `appstorys-cli link` themselves to see progress on the dashboard. Never run `link` or `unlink` yourself: logging in is the developer's action. `appstorys-cli status --push --dry-run` shows exactly what would be sent, without sending it.
+
+### 6. Hand off registration
 
 This CLI version has no `events register` command, so nothing is registered with AppStorys. Run `appstorys-cli events list` to show the developer the events, screens and widget positions the app now uses, and tell them registration is not available yet.
 

@@ -1,0 +1,202 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/appversal/appstorys-cli/internal/parse"
+	"github.com/appversal/appstorys-cli/internal/project"
+)
+
+// sdkDependency is what the project's build files say about the
+// AppStorys SDK. Version is empty when the dependency exists but its
+// version can't be read statically (a git or path dependency, or a
+// catalog reference that doesn't resolve).
+type sdkDependency struct {
+	Found   bool
+	Version string
+	File    string
+	Line    int
+}
+
+// detectSDKDependency reads the build and lock files for p. A lock file's
+// resolved version is preferred over the declared range when present.
+func detectSDKDependency(root string, p project.Platform) (sdkDependency, error) {
+	switch p {
+	case project.Android:
+		return androidSDKDependency(root)
+	case project.Flutter:
+		return flutterSDKDependency(root)
+	case project.ReactNative:
+		return reactNativeSDKDependency(root)
+	default:
+		return sdkDependency{}, nil
+	}
+}
+
+var (
+	androidCoordRe   = regexp.MustCompile(`(?i)appstorys-android-sdk[\w-]*:([0-9][\w.+-]*)`)
+	tomlVersionRe    = regexp.MustCompile(`\bversion\s*=\s*"([^"]+)"`)
+	tomlVersionRefRe = regexp.MustCompile(`\bversion\.ref\s*=\s*"([^"]+)"`)
+)
+
+func androidSDKDependency(root string) (sdkDependency, error) {
+	files, err := parse.Walk(root, parse.WalkOptions{Include: []string{"build.gradle", "build.gradle.kts", "*.versions.toml"}})
+	if err != nil {
+		return sdkDependency{}, fmt.Errorf("listing build files: %w", err)
+	}
+	var best sdkDependency
+	for _, rel := range files {
+		data, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			return sdkDependency{}, fmt.Errorf("reading %s: %w", rel, err)
+		}
+		lines := strings.Split(string(data), "\n")
+		for i, line := range lines {
+			if !strings.Contains(strings.ToLower(line), "appstorys-android-sdk") {
+				continue
+			}
+			dep := sdkDependency{Found: true, File: rel, Line: i + 1}
+			if m := androidCoordRe.FindStringSubmatch(line); m != nil {
+				dep.Version = m[1]
+			} else if m := tomlVersionRe.FindStringSubmatch(line); m != nil {
+				dep.Version = m[1]
+			} else if m := tomlVersionRefRe.FindStringSubmatch(line); m != nil {
+				dep.Version = tomlVersion(lines, m[1])
+			}
+			if dep.Version != "" {
+				return dep, nil
+			}
+			if !best.Found {
+				best = dep
+			}
+		}
+	}
+	return best, nil
+}
+
+// tomlVersion finds `name = "x"` in a version catalog's [versions] table.
+func tomlVersion(lines []string, name string) string {
+	re := regexp.MustCompile(`^\s*` + regexp.QuoteMeta(name) + `\s*=\s*"([^"]+)"`)
+	inVersions := false
+	for _, line := range lines {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "[") {
+			inVersions = t == "[versions]"
+			continue
+		}
+		if inVersions {
+			if m := re.FindStringSubmatch(line); m != nil {
+				return m[1]
+			}
+		}
+	}
+	return ""
+}
+
+const flutterPackage = "appstorys_sdk_3_0"
+
+func flutterSDKDependency(root string) (sdkDependency, error) {
+	// pubspec.lock: "  appstorys_sdk_3_0:" then indented keys incl. version.
+	if data, err := os.ReadFile(filepath.Join(root, "pubspec.lock")); err == nil {
+		lines := strings.Split(string(data), "\n")
+		for i, line := range lines {
+			if strings.TrimRight(line, " \r") != "  "+flutterPackage+":" {
+				continue
+			}
+			for j := i + 1; j < len(lines) && strings.HasPrefix(lines[j], "    "); j++ {
+				if v, ok := strings.CutPrefix(strings.TrimSpace(lines[j]), "version:"); ok {
+					return sdkDependency{Found: true, Version: unquote(v), File: "pubspec.lock", Line: j + 1}, nil
+				}
+			}
+		}
+	}
+
+	data, err := os.ReadFile(filepath.Join(root, "pubspec.yaml"))
+	if os.IsNotExist(err) {
+		return sdkDependency{}, nil
+	}
+	if err != nil {
+		return sdkDependency{}, fmt.Errorf("reading pubspec.yaml: %w", err)
+	}
+	for i, line := range strings.Split(string(data), "\n") {
+		t := strings.TrimSpace(line)
+		if v, ok := strings.CutPrefix(t, flutterPackage+":"); ok && line != t {
+			return sdkDependency{Found: true, Version: unquote(stripComment(v)), File: "pubspec.yaml", Line: i + 1}, nil
+		}
+	}
+	return sdkDependency{}, nil
+}
+
+const reactNativePackage = "@appstorys/appstorys-react-native"
+
+func reactNativeSDKDependency(root string) (sdkDependency, error) {
+	if data, err := os.ReadFile(filepath.Join(root, "package-lock.json")); err == nil {
+		var lock struct {
+			Packages map[string]struct {
+				Version string `json:"version"`
+			} `json:"packages"`
+		}
+		if json.Unmarshal(data, &lock) == nil {
+			if p, ok := lock.Packages["node_modules/"+reactNativePackage]; ok && p.Version != "" {
+				return sdkDependency{Found: true, Version: p.Version, File: "package-lock.json", Line: lineOf(data, `"node_modules/`+reactNativePackage+`"`)}, nil
+			}
+		}
+	}
+
+	data, err := os.ReadFile(filepath.Join(root, "package.json"))
+	if os.IsNotExist(err) {
+		return sdkDependency{}, nil
+	}
+	if err != nil {
+		return sdkDependency{}, fmt.Errorf("reading package.json: %w", err)
+	}
+	var pkg struct {
+		Dependencies    map[string]string `json:"dependencies"`
+		DevDependencies map[string]string `json:"devDependencies"`
+	}
+	if err := json.Unmarshal(data, &pkg); err != nil {
+		return sdkDependency{}, fmt.Errorf("parsing package.json: %w", err)
+	}
+	v, ok := pkg.Dependencies[reactNativePackage]
+	if !ok {
+		v, ok = pkg.DevDependencies[reactNativePackage]
+	}
+	if !ok {
+		return sdkDependency{}, nil
+	}
+	dep := sdkDependency{Found: true, File: "package.json", Line: lineOf(data, `"`+reactNativePackage+`"`)}
+	if regexp.MustCompile(`^[\^~>=v ]*[0-9]`).MatchString(v) {
+		dep.Version = v
+	}
+	return dep, nil
+}
+
+func lineOf(data []byte, needle string) int {
+	i := strings.Index(string(data), needle)
+	if i < 0 {
+		return 0
+	}
+	return strings.Count(string(data[:i]), "\n") + 1
+}
+
+func stripComment(s string) string {
+	if i := strings.Index(s, " #"); i >= 0 {
+		s = s[:i]
+	}
+	return s
+}
+
+func unquote(s string) string {
+	return strings.Trim(strings.TrimSpace(s), `"'`)
+}
+
+// normalizeVersion drops range operators and a leading v so "^5.0.2",
+// "~5.0.2", ">=5.0.2" and "5.0.2" compare equal.
+func normalizeVersion(v string) string {
+	return strings.TrimLeft(strings.TrimSpace(v), "^~>=v ")
+}

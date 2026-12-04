@@ -16,6 +16,28 @@ type Config struct {
 	Screens   ScreensConfig     `yaml:"screens,omitempty"`
 	Init      InitConfig        `yaml:"init,omitempty"`
 	Integrate IntegrateConfig   `yaml:"integrate,omitempty"`
+	API       APIConfig         `yaml:"api,omitempty"`
+	Link      LinkConfig        `yaml:"link,omitempty"`
+}
+
+// APIConfig overrides where the AppStorys backend is (for staging). The
+// built-in defaults are used when these are empty.
+type APIConfig struct {
+	URL      string `yaml:"url,omitempty"`
+	AuthURL  string `yaml:"auth_url,omitempty"`
+	ClientID string `yaml:"client_id,omitempty"`
+}
+
+// LinkConfig is written by `appstorys-cli link`. AppID guards against
+// pushing this repo's report into a different account's app. PathKey is
+// the HMAC key used to hash file paths and branch names before they're
+// sent; it's generated locally and never sent, so the backend can't
+// reverse the hashes. It's meant to be committed, so every developer's
+// hashes agree.
+type LinkConfig struct {
+	AppID   string `yaml:"app_id,omitempty"`
+	AppName string `yaml:"app_name,omitempty"`
+	PathKey string `yaml:"path_key,omitempty"`
 }
 
 // WrapperConfig describes one of the app's own helper functions around an

@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/appversal/appstorys-cli/internal/extract"
 	"github.com/appversal/appstorys-cli/internal/output"
 	"github.com/appversal/appstorys-cli/internal/project"
 )
@@ -28,41 +29,15 @@ func newDoctorCmd() *cobra.Command {
 
 			var results []DoctorResult
 			for _, info := range supported {
-				switch info.Platform {
-				case project.Android:
-					sites, err := scanPlatform(app, info)
-					if err != nil {
-						return err
-					}
-					r, err := doctorAndroid(app, sites)
-					if err != nil {
-						return err
-					}
-					results = append(results, r...)
-				case project.ReactNative:
-					sites, err := scanPlatform(app, info)
-					if err != nil {
-						return err
-					}
-					r, err := doctorReactNative(app, sites)
-					if err != nil {
-						return err
-					}
-					results = append(results, r...)
-				case project.Flutter:
-					sites, err := scanPlatform(app, info)
-					if err != nil {
-						return err
-					}
-					r, err := doctorFlutter(app, sites)
-					if err != nil {
-						return err
-					}
-					results = append(results, r...)
-				default:
-					return &CLIError{Code: ExitProjectUnsupported, Err: fmt.Errorf(
-						"doctor doesn't support %s yet (only android, react-native and flutter are implemented so far)", info.Platform)}
+				sites, err := scanPlatform(app, info)
+				if err != nil {
+					return err
 				}
+				r, err := doctorPlatform(app, info, sites)
+				if err != nil {
+					return err
+				}
+				results = append(results, r...)
 			}
 
 			if err := writeDoctorResults(app, format, results); err != nil {
@@ -79,6 +54,22 @@ func newDoctorCmd() *cobra.Command {
 
 	cmd.Flags().StringVar(&format, "format", "table", "output format: table|json|md")
 	return cmd
+}
+
+// doctorPlatform runs doctor's checks for one detected platform over
+// its already-scanned call sites. It's shared by `doctor` and `status`.
+func doctorPlatform(app *App, info project.ProjectInfo, sites []extract.CallSite) ([]DoctorResult, error) {
+	switch info.Platform {
+	case project.Android:
+		return doctorAndroid(app, sites)
+	case project.ReactNative:
+		return doctorReactNative(app, sites)
+	case project.Flutter:
+		return doctorFlutter(app, sites)
+	default:
+		return nil, &CLIError{Code: ExitProjectUnsupported, Err: fmt.Errorf(
+			"doctor doesn't support %s yet (only android, react-native and flutter are implemented so far)", info.Platform)}
+	}
 }
 
 var doctorHeaders = []string{"check", "screen", "file:line", "tracked as", "overlay", "status"}

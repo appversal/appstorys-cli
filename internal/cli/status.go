@@ -1,0 +1,420 @@
+package cli
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/appversal/appstorys-cli/internal/extract"
+	"github.com/appversal/appstorys-cli/internal/project"
+	"github.com/appversal/appstorys-cli/internal/rules"
+	"github.com/appversal/appstorys-cli/internal/suggest"
+	"github.com/appversal/appstorys-cli/internal/symbols"
+)
+
+// Check statuses. "unknown" means the CLI could not tell, and is never
+// counted as a pass; "skip" means the check doesn't apply until an
+// earlier one passes (for example init placement when there's no init).
+const (
+	CheckPass    = "pass"
+	CheckFail    = "fail"
+	CheckWarn    = "warn"
+	CheckUnknown = "unknown"
+	CheckSkip    = "skip"
+)
+
+// StatusCheck is one item of the integration checklist. ID is stable
+// across runs and CLI versions, so a check can be tracked over time:
+// "sdk.dependency", "init.present", "init.single", "init.location",
+// "screen.tracked:<screen>", "screen.overlay:<screen>", "lint" and
+// "lint.<rule>[:<name>]".
+type StatusCheck struct {
+	ID       string
+	Platform string
+	Status   string
+	Title    string
+	Reason   string
+	File     string
+	Line     int
+	Next     string
+	Manual   string
+}
+
+// StatusSummary counts checks by status.
+type StatusSummary struct {
+	Pass    int
+	Fail    int
+	Warn    int
+	Unknown int
+	Skip    int
+}
+
+// StatusReport is the whole checklist `status` writes.
+type StatusReport struct {
+	CLIVersion string
+	Platforms  []string
+	Complete   bool
+	Summary    StatusSummary
+	Checks     []StatusCheck
+}
+
+// buildStatus scans every detected, supported platform once and turns
+// doctor, lint, integrate and the dependency check into one checklist.
+func buildStatus(app *App) (StatusReport, error) {
+	supported, err := detectSupported(app, nil)
+	if err != nil {
+		return StatusReport{}, err
+	}
+
+	report := StatusReport{CLIVersion: Version}
+	for _, info := range supported {
+		checks, err := statusPlatform(app, info)
+		if err != nil {
+			return StatusReport{}, err
+		}
+		report.Platforms = append(report.Platforms, string(info.Platform))
+		report.Checks = append(report.Checks, checks...)
+	}
+
+	report.Checks = uniqueCheckIDs(report.Checks)
+	for _, c := range report.Checks {
+		switch c.Status {
+		case CheckPass:
+			report.Summary.Pass++
+		case CheckFail:
+			report.Summary.Fail++
+		case CheckWarn:
+			report.Summary.Warn++
+		case CheckUnknown:
+			report.Summary.Unknown++
+		case CheckSkip:
+			report.Summary.Skip++
+		}
+	}
+	report.Complete = report.Summary.Fail == 0 && report.Summary.Unknown == 0 && report.Summary.Skip == 0
+	return report, nil
+}
+
+func statusPlatform(app *App, info project.ProjectInfo) ([]StatusCheck, error) {
+	platform := string(info.Platform)
+	sites, err := scanPlatform(app, info)
+	if err != nil {
+		return nil, err
+	}
+	sm, err := symbols.LoadPlatform(platform)
+	if err != nil {
+		return nil, &CLIError{Code: ExitUsageOrConfig, Err: fmt.Errorf("loading %s symbol map: %w", platform, err)}
+	}
+	doctor, err := doctorPlatform(app, info, sites)
+	if err != nil {
+		return nil, err
+	}
+	suggestions, err := integratePlatform(app, info, sites)
+	if err != nil {
+		return nil, err
+	}
+	dep, err := detectSDKDependency(app.Root, info.Platform)
+	if err != nil {
+		return nil, err
+	}
+
+	cmd := cliCommand(app.Root)
+	var checks []StatusCheck
+	checks = append(checks, dependencyCheck(info.Platform, dep, sm.SDKVersion))
+	checks = append(checks, initChecks(sites, doctor, cmd)...)
+	checks = append(checks, screenChecks(info.Platform, doctor, suggestions, cmd)...)
+	checks = append(checks, lintChecks(rules.Run(sites, sm, app.Config.Rules))...)
+	for i := range checks {
+		checks[i].Platform = platform
+	}
+	return checks, nil
+}
+
+// cliCommand returns a function that renders a CLI invocation the
+// developer or agent can run as-is from the current directory.
+func cliCommand(root string) func(args string) string {
+	return func(args string) string {
+		s := "appstorys-cli " + args
+		if root != "" && root != "." {
+			s += " --root " + shellQuote(root)
+		}
+		return s
+	}
+}
+
+func shellQuote(s string) string {
+	if s != "" && strings.IndexFunc(s, func(r rune) bool {
+		return !(r == '/' || r == '.' || r == '-' || r == '_' || r == '~' ||
+			(r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9'))
+	}) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func dependencyCheck(p project.Platform, dep sdkDependency, supported string) StatusCheck {
+	c := StatusCheck{ID: "sdk.dependency", Title: "AppStorys SDK dependency at the supported version", File: dep.File, Line: dep.Line}
+	switch {
+	case !dep.Found:
+		c.Status = CheckFail
+		c.Reason = "no AppStorys SDK dependency found"
+		c.Manual = dependencyHowTo(p, supported)
+	case dep.Version == "":
+		c.Status = CheckUnknown
+		c.Reason = "the SDK dependency was found but its version couldn't be read statically (a git, path or unresolved catalog reference)"
+		c.Manual = fmt.Sprintf("confirm the app uses SDK %s; this CLI only knows that version", supported)
+	case normalizeVersion(dep.Version) == normalizeVersion(supported):
+		c.Status = CheckPass
+	default:
+		c.Status = CheckWarn
+		c.Reason = fmt.Sprintf("the app depends on %s but this CLI supports %s only, so its other checks may be wrong", dep.Version, supported)
+		c.Manual = dependencyHowTo(p, supported)
+	}
+	return c
+}
+
+func dependencyHowTo(p project.Platform, v string) string {
+	switch p {
+	case project.Android:
+		return fmt.Sprintf("depend on com.github.appversal:AppStorys-Android-SDK-Downgraded:%s from JitPack (`appstorys-cli init` adds it to build.gradle.kts when it also adds the init call)", v)
+	case project.Flutter:
+		return fmt.Sprintf("add `appstorys_sdk_3_0: ^%s` under dependencies in pubspec.yaml, then run `flutter pub get`", v)
+	case project.ReactNative:
+		return fmt.Sprintf("run `npm install @appstorys/appstorys-react-native@%s` (or the yarn/pnpm equivalent)", v)
+	default:
+		return fmt.Sprintf("depend on AppStorys SDK %s", v)
+	}
+}
+
+// initChecks splits init into presence, uniqueness and placement, so a
+// dashboard or agent can see which of the three is the problem. Placement
+// comes from doctor's init row, the only thing that knows each platform's
+// entry point.
+func initChecks(sites []extract.CallSite, doctor []DoctorResult, cmd func(string) string) []StatusCheck {
+	var inits []extract.CallSite
+	for _, s := range sites {
+		if s.Kind == "init" {
+			inits = append(inits, s)
+		}
+	}
+
+	present := StatusCheck{ID: "init.present", Title: "SDK init call exists"}
+	single := StatusCheck{ID: "init.single", Title: "Exactly one init call"}
+	location := StatusCheck{ID: "init.location", Title: "Init runs at the app's entry point"}
+
+	if len(inits) == 0 {
+		present.Status = CheckFail
+		present.Reason = "no AppStorys init call found"
+		present.Next = cmd("init")
+		present.Manual = "review the diff, then run the same command with --apply"
+		single.Status, single.Reason = CheckSkip, "needs init.present"
+		location.Status, location.Reason = CheckSkip, "needs init.present"
+		return []StatusCheck{present, single, location}
+	}
+
+	present.Status = CheckPass
+	present.File, present.Line = inits[0].File, inits[0].Line
+
+	if len(inits) > 1 {
+		single.Status = CheckFail
+		single.Reason = fmt.Sprintf("%d init calls found: %s", len(inits), siteList(inits))
+		single.Manual = "keep the one at the app's entry point and remove the others"
+		location.Status, location.Reason = CheckSkip, "needs init.single"
+		return []StatusCheck{present, single, location}
+	}
+	single.Status = CheckPass
+	single.File, single.Line = inits[0].File, inits[0].Line
+
+	location.File, location.Line = inits[0].File, inits[0].Line
+	var row *DoctorResult
+	for i := range doctor {
+		if doctor[i].Check == "init" {
+			row = &doctor[i]
+			break
+		}
+	}
+	switch {
+	case row == nil:
+		location.Status, location.Reason = CheckUnknown, "doctor produced no init result"
+	case row.Status == "pass":
+		location.Status = CheckPass
+	case strings.HasPrefix(row.Status, "fail:"):
+		location.Status = CheckFail
+		location.Reason = strings.TrimSpace(strings.TrimPrefix(row.Status, "fail:"))
+		location.Manual = "move the init call to the entry point named in the reason; the CLI never moves existing code"
+	default:
+		location.Status = CheckWarn
+		location.Reason = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(row.Status, "warn:"), " heuristic:"))
+		location.Manual = "confirm by hand that init runs at the app's entry point"
+	}
+	return []StatusCheck{present, single, location}
+}
+
+func siteList(sites []extract.CallSite) string {
+	parts := make([]string, len(sites))
+	for i, s := range sites {
+		parts[i] = s.File + ":" + strconv.Itoa(s.Line)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// screenChecks turns each doctor screen row into two checks, tracking and
+// overlay host, and points each failure at the integrate suggestion that
+// fixes it when there is one. Suggestions are matched to screens by file,
+// the same granularity doctor and integrate use.
+func screenChecks(p project.Platform, doctor []DoctorResult, suggestions []suggest.Suggestion, cmd func(string) string) []StatusCheck {
+	discovered := StatusCheck{ID: "screens.discovered", Title: "Screens found to check"}
+	n := 0
+	for _, r := range doctor {
+		if r.Check == "screen" {
+			n++
+		}
+	}
+	if n == 0 {
+		// Zero screens must not read as "every screen passes".
+		discovered.Status = CheckUnknown
+		discovered.Reason = "no screens were discovered, so screen tracking and overlay hosts weren't checked"
+		discovered.Manual = "check each screen by hand; doctor discovers " + screenDiscoveryScope(p)
+	} else {
+		discovered.Status = CheckPass
+		discovered.Reason = fmt.Sprintf("%d screen(s) discovered from %s; screens declared other ways aren't checked", n, screenDiscoveryScope(p))
+	}
+	checks := []StatusCheck{discovered}
+	for _, r := range doctor {
+		if r.Check != "screen" {
+			continue
+		}
+		file := r.File
+		if file == "-" {
+			file = ""
+		}
+		tracked := StatusCheck{ID: "screen.tracked:" + r.Screen, Title: "Screen " + r.Screen + " is tracked", File: file, Line: r.Line}
+		overlay := StatusCheck{ID: "screen.overlay:" + r.Screen, Title: "Screen " + r.Screen + " hosts AppStorys overlays", File: file, Line: r.Line}
+
+		if file == "" {
+			reason := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(r.Status, "warn:"), " heuristic:"))
+			for _, c := range []*StatusCheck{&tracked, &overlay} {
+				c.Status, c.Reason = CheckUnknown, reason
+				c.Manual = "find this screen's source and check it by hand"
+			}
+			checks = append(checks, tracked, overlay)
+			continue
+		}
+
+		switch r.TrackedAs {
+		case "", "-":
+			tracked.Status = CheckFail
+			tracked.Reason = "no screen-tracking call in " + file
+			tracked.Next, tracked.Manual = fixFor(suggestions, file, []string{"screen"}, cmd)
+		case "<dynamic>":
+			tracked.Status = CheckWarn
+			tracked.Reason = "tracked with a non-literal name; campaigns target exact names, so confirm the runtime value matches the dashboard"
+		default:
+			tracked.Status = CheckPass
+		}
+
+		switch r.Overlay {
+		case "missing":
+			overlay.Status = CheckFail
+			overlay.Reason = "no overlay host in " + file + "; campaigns on this screen won't render"
+			kinds := []string{"overlay-host"}
+			if p == project.ReactNative {
+				// <AppStorys.Screen> is both the screen call and the overlay host.
+				kinds = append(kinds, "screen")
+			}
+			overlay.Next, overlay.Manual = fixFor(suggestions, file, kinds, cmd)
+		case "root":
+			overlay.Status = CheckPass
+		default:
+			overlay.Status, overlay.Reason = CheckUnknown, "doctor couldn't tell whether an overlay host is present"
+		}
+		checks = append(checks, tracked, overlay)
+	}
+	return checks
+}
+
+func screenDiscoveryScope(p project.Platform) string {
+	switch p {
+	case project.Android:
+		return "Activities in AndroidManifest.xml"
+	case project.Flutter:
+		return "MaterialApp(routes:) and go_router routes"
+	case project.ReactNative:
+		return "React Navigation screens (JSX and static API)"
+	default:
+		return "no screens on this platform yet"
+	}
+}
+
+// fixFor returns the command previewing the integrate suggestion for
+// file, or manual instructions when integrate has none.
+func fixFor(suggestions []suggest.Suggestion, file string, kinds []string, cmd func(string) string) (next, manual string) {
+	for _, kind := range kinds {
+		for _, s := range suggestions {
+			if s.File == file && s.Kind == kind {
+				return cmd("integrate --suggestion " + s.ID + " --diff"),
+					"review the diff, then run the same command with --apply instead of --diff"
+			}
+		}
+	}
+	return "", "integrate has no safe edit for this screen; add it by hand using the platform reference"
+}
+
+// lintChecks turns lint errors and warnings into checks. Info findings
+// are left out: they're hints, not integration requirements. When
+// nothing reaches warning, a single "lint" check passes.
+func lintChecks(findings []rules.Finding) []StatusCheck {
+	var checks []StatusCheck
+	byID := map[string]int{}
+	for _, f := range findings {
+		var status string
+		switch f.Severity {
+		case rules.SeverityError:
+			status = CheckFail
+		case rules.SeverityWarning:
+			status = CheckWarn
+		default:
+			continue
+		}
+		if f.RuleID == "init-missing" || f.RuleID == "init-multiple" {
+			continue // init.present and init.single already cover these
+		}
+		id := "lint." + f.RuleID
+		if f.Site.Name != "" {
+			id += ":" + f.Site.Name
+		}
+		if i, ok := byID[id]; ok {
+			// Same rule, same name: one check, more evidence.
+			if status == CheckFail {
+				checks[i].Status = CheckFail
+			}
+			if f.Site.File != "" {
+				checks[i].Reason += fmt.Sprintf(" (also at %s:%d)", f.Site.File, f.Site.Line)
+			}
+			continue
+		}
+		byID[id] = len(checks)
+		checks = append(checks, StatusCheck{
+			ID: id, Status: status, Title: "Lint: " + f.RuleID,
+			Reason: f.Message, File: f.Site.File, Line: f.Site.Line,
+		})
+	}
+	if len(checks) == 0 {
+		return []StatusCheck{{ID: "lint", Status: CheckPass, Title: "No lint errors or warnings"}}
+	}
+	return checks
+}
+
+// uniqueCheckIDs suffixes repeated IDs (two routes sharing a screen name,
+// say) with #2, #3... so every ID in one report is unique.
+func uniqueCheckIDs(checks []StatusCheck) []StatusCheck {
+	seen := map[string]int{}
+	for i := range checks {
+		key := checks[i].Platform + "\x00" + checks[i].ID
+		seen[key]++
+		if n := seen[key]; n > 1 {
+			checks[i].ID += "#" + strconv.Itoa(n)
+		}
+	}
+	return checks
+}

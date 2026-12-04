@@ -39,13 +39,14 @@ func NewRootCmd() *cobra.Command {
 				return &CLIError{Code: ExitUsageOrConfig, Err: err}
 			}
 			app := &App{
-				Config:  cfg,
-				Root:    root,
-				Out:     cmd.OutOrStdout(),
-				ErrOut:  cmd.ErrOrStderr(),
-				NoColor: noColor,
-				Quiet:   quiet,
-				Verbose: verbose,
+				Config:     cfg,
+				ConfigPath: cfgPath,
+				Root:       root,
+				Out:        cmd.OutOrStdout(),
+				ErrOut:     cmd.ErrOrStderr(),
+				NoColor:    noColor,
+				Quiet:      quiet,
+				Verbose:    verbose,
 			}
 			cmd.SetContext(withApp(cmd.Context(), app))
 			return nil
@@ -65,6 +66,9 @@ func NewRootCmd() *cobra.Command {
 	cmd.AddCommand(newValidateCmd())
 	cmd.AddCommand(newEventsCmd())
 	cmd.AddCommand(newDoctorCmd())
+	cmd.AddCommand(newStatusCmd())
+	cmd.AddCommand(newLinkCmd())
+	cmd.AddCommand(newUnlinkCmd())
 	cmd.AddCommand(newInitCmd())
 	cmd.AddCommand(newIntegrateCmd())
 	cmd.AddCommand(newSkillCmd())

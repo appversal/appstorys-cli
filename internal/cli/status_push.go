@@ -1,0 +1,188 @@
+package cli
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
+	"regexp"
+	"strings"
+
+	"github.com/appversal/appstorys-cli/internal/api"
+	"github.com/appversal/appstorys-cli/internal/patch"
+)
+
+// PushPayload is exactly what `status --push` sends. File paths and the
+// branch name are HMAC-hashed with the repo's link.path_key, which never
+// leaves the machine. Screen, event and position names are sent as they
+// are: they're the dashboard's targeting keys. No source code, no
+// absolute paths, no Next/Manual commands (they contain the local root).
+type PushPayload struct {
+	SchemaVersion int         `json:"schemaVersion"`
+	CLIVersion    string      `json:"cliVersion"`
+	AppID         string      `json:"appId"`
+	Actor         string      `json:"actor"` // human | agent
+	Git           PushGit     `json:"git"`
+	Platforms     []string    `json:"platforms"`
+	Complete      bool        `json:"complete"`
+	Summary       PushSummary `json:"summary"`
+	Checks        []PushCheck `json:"checks"`
+}
+
+// PushGit identifies the code the report describes.
+type PushGit struct {
+	Commit          string `json:"commit,omitempty"`
+	BranchHash      string `json:"branchHash,omitempty"`
+	IsDefaultBranch bool   `json:"isDefaultBranch"`
+	Dirty           bool   `json:"dirty"`
+}
+
+// PushSummary counts checks by status.
+type PushSummary struct {
+	Pass    int `json:"pass"`
+	Fail    int `json:"fail"`
+	Warn    int `json:"warn"`
+	Unknown int `json:"unknown"`
+	Skip    int `json:"skip"`
+}
+
+// PushCheck is a StatusCheck with its location hashed.
+type PushCheck struct {
+	ID       string `json:"id"`
+	Platform string `json:"platform"`
+	Status   string `json:"status"`
+	Title    string `json:"title"`
+	Reason   string `json:"reason,omitempty"`
+	FileHash string `json:"fileHash,omitempty"`
+	Line     int    `json:"line,omitempty"`
+	HasFix   bool   `json:"hasFix"` // the CLI has a command that fixes it
+}
+
+// pathish matches a relative source or build file path inside a
+// free-text reason, so it can be hashed too.
+var pathish = regexp.MustCompile(`[A-Za-z0-9_.\-/]+\.(?:kt|kts|java|dart|tsx|ts|jsx|js|xml|gradle|yaml|yml|json|lock|toml)\b`)
+
+func buildPushPayload(report StatusReport, appID, pathKey, actor string, git PushGit) PushPayload {
+	h := func(kind, s string) string {
+		m := hmac.New(sha256.New, []byte(pathKey))
+		m.Write([]byte(kind + ":" + s))
+		return hex.EncodeToString(m.Sum(nil))[:16]
+	}
+	p := PushPayload{
+		SchemaVersion: 1,
+		CLIVersion:    report.CLIVersion,
+		AppID:         appID,
+		Actor:         actor,
+		Git:           git,
+		Platforms:     report.Platforms,
+		Complete:      report.Complete,
+		Summary:       PushSummary(report.Summary),
+	}
+	if p.Git.BranchHash != "" {
+		p.Git.BranchHash = h("branch", p.Git.BranchHash)
+	}
+	for _, c := range report.Checks {
+		pc := PushCheck{
+			ID: c.ID, Platform: c.Platform, Status: c.Status, Title: c.Title, Line: c.Line,
+			HasFix: c.Next != "",
+			Reason: pathish.ReplaceAllStringFunc(c.Reason, func(path string) string { return "file:" + h("path", path) }),
+		}
+		if c.File != "" {
+			pc.FileHash = h("path", c.File)
+		}
+		p.Checks = append(p.Checks, pc)
+	}
+	return p
+}
+
+// gitState reads the commit, branch (unhashed; buildPushPayload hashes
+// it) and whether the tree is dirty. Outside a git repo it's all empty.
+func gitState(root string) PushGit {
+	run := func(args ...string) string {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		out, err := cmd.Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+	g := PushGit{Commit: run("rev-parse", "HEAD")}
+	if g.Commit == "" {
+		return PushGit{}
+	}
+	branch := run("rev-parse", "--abbrev-ref", "HEAD")
+	if branch != "HEAD" { // detached
+		g.BranchHash = branch
+	}
+	def := strings.TrimPrefix(run("symbolic-ref", "--short", "refs/remotes/origin/HEAD"), "origin/")
+	if def == "" {
+		def = "main"
+		if run("rev-parse", "--verify", "--quiet", "refs/heads/main") == "" && run("rev-parse", "--verify", "--quiet", "refs/heads/master") != "" {
+			def = "master"
+		}
+	}
+	g.IsDefaultBranch = branch == def
+	clean, err := patch.GitClean(root)
+	g.Dirty = err == nil && !clean
+	return g
+}
+
+// pushStatus uploads report. Problems the developer must fix (not linked,
+// wrong account, expired login) are returned as errors; a backend or
+// network failure only prints a warning, so it never changes what
+// `status` itself exits with.
+func pushStatus(ctx context.Context, app *App, report StatusReport, actor string) error {
+	link := app.Config.Link
+	if link.AppID == "" || link.PathKey == "" {
+		return &CLIError{Code: ExitUsageOrConfig, Err: errors.New("this repo isn't linked: run `appstorys-cli link` first")}
+	}
+	e, err := endpoints(app)
+	if err != nil {
+		return err
+	}
+	client, err := api.NewClient(ctx, e, api.NewTokenStore(e.AuthURL))
+	if err != nil {
+		return &CLIError{Code: ExitUsageOrConfig, Err: err}
+	}
+
+	id, err := client.WhoAmI(ctx)
+	if err != nil {
+		return pushFailure(app, err)
+	}
+	if id.AppID != link.AppID {
+		return &CLIError{Code: ExitRefused, Err: fmt.Errorf(
+			"not pushing: this repo is linked to app %s (%s) but you're logged in to the account for app %s (%s)",
+			link.AppName, link.AppID, id.AppName, id.AppID)}
+	}
+
+	payload := buildPushPayload(report, link.AppID, link.PathKey, actor, gitState(app.Root))
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(body)
+	res, err := client.PushReport(ctx, body, hex.EncodeToString(sum[:]))
+	if err != nil {
+		return pushFailure(app, err)
+	}
+	if res.DashboardURL != "" {
+		fmt.Fprintf(app.ErrOut, "Pushed integration report: %s\n", res.DashboardURL)
+	} else {
+		fmt.Fprintln(app.ErrOut, "Pushed integration report.")
+	}
+	return nil
+}
+
+func pushFailure(app *App, err error) error {
+	var herr *api.HTTPError
+	if errors.Is(err, api.ErrLoginExpired) || (errors.As(err, &herr) && (herr.Status == 401 || herr.Status == 403)) {
+		return &CLIError{Code: ExitUsageOrConfig, Err: err}
+	}
+	fmt.Fprintf(app.ErrOut, "warning: couldn't push the integration report (the checks above are unaffected): %v\n", err)
+	return nil
+}

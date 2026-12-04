@@ -103,6 +103,16 @@ func mergeConfig(base *Config, repoCfg Config) {
 	if repoCfg.Integrate.Flows != nil {
 		base.Integrate.Flows = repoCfg.Integrate.Flows
 	}
+	if repoCfg.API.URL != "" {
+		base.API.URL = repoCfg.API.URL
+	}
+	if repoCfg.API.AuthURL != "" {
+		base.API.AuthURL = repoCfg.API.AuthURL
+	}
+	if repoCfg.API.ClientID != "" {
+		base.API.ClientID = repoCfg.API.ClientID
+	}
+	base.Link = repoCfg.Link
 }
 
 // applyEnv overrides the small set of fields that matter this phase from
@@ -117,5 +127,14 @@ func applyEnv(cfg *Config, env map[string]string) {
 	}
 	if v, ok := env["APPSTORYS_CLI_EXCLUDE"]; ok && v != "" {
 		cfg.Exclude = strings.Split(v, ",")
+	}
+	if v := env["APPSTORYS_CLI_API_URL"]; v != "" {
+		cfg.API.URL = v
+	}
+	if v := env["APPSTORYS_CLI_AUTH_URL"]; v != "" {
+		cfg.API.AuthURL = v
+	}
+	if v := env["APPSTORYS_CLI_CLIENT_ID"]; v != "" {
+		cfg.API.ClientID = v
 	}
 }

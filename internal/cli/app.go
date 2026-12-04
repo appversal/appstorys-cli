@@ -12,13 +12,14 @@ import (
 // flags. It's built once in the root command's PersistentPreRunE and
 // threaded through the command context.
 type App struct {
-	Config  *config.Config
-	Root    string
-	Out     io.Writer
-	ErrOut  io.Writer
-	NoColor bool
-	Quiet   bool
-	Verbose bool
+	Config     *config.Config
+	ConfigPath string // the --config flag; empty means <root>/.appstorys-cli.yaml
+	Root       string
+	Out        io.Writer
+	ErrOut     io.Writer
+	NoColor    bool
+	Quiet      bool
+	Verbose    bool
 }
 
 type appContextKey struct{}

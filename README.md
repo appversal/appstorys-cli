@@ -2,7 +2,7 @@
 
 A command-line tool that finds, checks and fixes AppStorys SDK instrumentation in a mobile app. It reads your source, tells you what's missing or wrong, and can write the fix as a reviewable diff. It also ships an agent skill so an AI coding agent can do the same work by driving the CLI.
 
-It runs entirely on your machine. This version makes no network calls.
+It runs on your machine. It makes no network calls unless you run `appstorys-cli link`, and after that only when you ask with `status --push`.
 
 ## Why
 
@@ -50,6 +50,28 @@ Because of cgo, build once per OS and architecture.
 ## Quick start
 
 ```
+appstorys-cli status --root ./my-app
+```
+
+```
+STATUS  CHECK                    FILE:LINE                         DETAIL
+pass    sdk.dependency           package.json:7                    AppStorys SDK dependency at the supported version
+pass    init.present             src/App.tsx:12                    SDK init call exists
+pass    init.single              src/App.tsx:12                    Exactly one init call
+pass    init.location            src/App.tsx:12                    Init runs at the app's entry point
+pass    screens.discovered       -                                 2 screen(s) discovered from React Navigation screens (JSX and static API); screens declared other ways aren't checked
+pass    screen.tracked:Home      src/screens/HomeScreen.tsx:5      Screen Home is tracked
+pass    screen.overlay:Home      src/screens/HomeScreen.tsx:5      Screen Home hosts AppStorys overlays
+fail    screen.tracked:Settings  src/screens/SettingsScreen.tsx:4  no screen-tracking call in src/screens/SettingsScreen.tsx → run: appstorys-cli integrate --suggestion c0ce8dbed5d7 --diff --root ./my-app
+fail    screen.overlay:Settings  src/screens/SettingsScreen.tsx:4  no overlay host in src/screens/SettingsScreen.tsx; campaigns on this screen won't render → run: appstorys-cli integrate --suggestion c0ce8dbed5d7 --diff --root ./my-app
+pass    lint                     -                                 No lint errors or warnings
+
+8 passed, 2 failed, 0 warnings, 0 unknown, 0 skipped. Not complete: fix the failures from the top down, then re-run status.
+```
+
+`status` is the integration checklist. Every check has a stable ID and one of five statuses: `pass`, `fail`, `warn`, `unknown` (the CLI couldn't tell, never counted as a pass) or `skip` (waits on an earlier check). A failing check names the command that previews its fix, or what to do by hand. It exits 1 when a check fails, and the integration counts as complete only when nothing fails, is unknown or is skipped. The checks underneath come from `doctor` and `lint`:
+
+```
 appstorys-cli doctor --root ./my-app
 ```
 
@@ -77,14 +99,14 @@ c0ce8dbed5d7  screen  src/screens/SettingsScreen.tsx  0.90        Wrap SettingsS
 Then check the result:
 
 ```
-appstorys-cli lint --root ./my-app
-appstorys-cli doctor --root ./my-app
+appstorys-cli status --root ./my-app
 ```
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
+| `status` | The integration checklist: SDK dependency and version, init presence and placement, tracking and overlay host per discovered screen, and lint, each with a stable ID and the command that fixes it. `--format table\|json\|md` |
 | `scan` | Lists every init, screen, event, overlay-host, placement and tag call site. `--kind`, `--name`, `--platform`, `--group-by name\|file`, `--format table\|json\|sarif\|md` |
 | `lint` | Checks tracking mistakes: reserved event names, near-duplicate names, property keys that look like personal data, missing or duplicate init, and more. `--format table\|json\|sarif\|md` |
 | `validate` | The CI gate: `lint`, but exits 1 on findings at or above `--fail-on error\|warning` |
@@ -93,11 +115,13 @@ appstorys-cli doctor --root ./my-app
 | `init` | Adds the init call for the detected platform. A diff by default; `--apply` writes it |
 | `integrate` | Suggests overlay hosts and screen tracking. `--only overlay\|screen`, `--min-confidence`, `--suggestion <id>`, `--diff`, `--apply` |
 | `integrate placement` | Inserts one stories or widget placement exactly where you say: `--kind`, `--position`, `--at file:line` |
+| `link` | Log in with a one-time code approved in the dashboard, and link the repo to your app. Writes a `link:` section to `.appstorys-cli.yaml` |
+| `unlink` | Log this machine out (the repo's `link:` section stays) |
 | `skill export` | Writes the agent skill (see below) |
 | `config init` | Writes a starter `.appstorys-cli.yaml` |
 | `version` | The CLI version and the SDK version supported for each platform |
 
-Every command takes `--root <dir>` (default: the current directory) and `--config <file>`. `--format json` is available on `scan`, `lint`, `validate`, `doctor`, `integrate` and `events list`.
+Every command takes `--root <dir>` (default: the current directory) and `--config <file>`. `--format json` is available on `status`, `scan`, `lint`, `validate`, `doctor`, `integrate` and `events list`.
 
 ## How it edits your code
 
@@ -106,8 +130,22 @@ Every command takes `--root <dir>` (default: the current directory) and `--confi
 - **Insert only, and idempotent.** It adds lines; it never deletes, renames or moves existing code. Running it again after applying proposes nothing.
 - **Screen names and widget positions are never renamed.** They are campaign-targeting keys that must match the dashboard exactly. New names are derived from route or class names and shown for confirmation.
 - **When unsure, it skips.** A screen whose structure it can't safely edit is left to `doctor` to report, not guessed at.
-- **What it reads.** Source files and build files (`AndroidManifest.xml`, `build.gradle(.kts)`, `settings.gradle(.kts)`, `pubspec.yaml`, `package.json`). Never `.env*`, keystores, `local.properties` or `Info.plist` values. Event property values and init arguments are never extracted, only property names and inferred types.
+- **What it reads.** Source files and build files (`AndroidManifest.xml`, `build.gradle(.kts)`, `settings.gradle(.kts)`, Gradle version catalogs (`*.versions.toml`), `pubspec.yaml`, `pubspec.lock`, `package.json`, `package-lock.json`). Never `.env*`, keystores, `local.properties` or `Info.plist` values. Event property values and init arguments are never extracted, only property names and inferred types.
 - **Tokens.** The generated init call references a build-time value (`BuildConfig.APPSTORYS_API_TOKEN` on Android, `String.fromEnvironment('APPSTORYS_API_TOKEN')` on Flutter, an `APPSTORYS_API_TOKEN` identifier you define on React Native). The CLI never reads or writes a token.
+
+## Dashboard progress
+
+```
+appstorys-cli link                        # once per machine; approve the code in the dashboard
+appstorys-cli status --push               # check, then upload the checklist
+appstorys-cli status --push --dry-run     # print exactly what would be sent, send nothing
+```
+
+- **Login.** `link` uses a device code: it prints a URL and a code, and you approve it in the dashboard. The login is stored in the OS keychain (or, where there is none, a file only your user can read). `unlink` removes it.
+- **What `link` writes.** A `link:` section in `.appstorys-cli.yaml` with your app's ID and name, and a random `path_key`. Commit it. `status --push` refuses to upload when you're logged in to a different account than the repo is linked to.
+- **What is sent.** Check IDs, statuses, titles and reasons, screen, event and position names (they're the dashboard's targeting keys), the commit hash, whether the tree is dirty, whether it's the default branch, the CLI version, and who ran it (`--actor human|agent`). File paths and the branch name are HMAC-hashed with `path_key`, which is never sent, so the backend can't reverse them. No source code, no absolute paths, no tokens.
+- **Failures.** A network or backend error prints a warning and leaves the exit code to the checks. Not being linked, or an expired login, is an error (exit 2).
+- **Backend location.** `api.url`, `api.auth_url` and `api.client_id` in `.appstorys-cli.yaml`, or `APPSTORYS_CLI_API_URL`, `APPSTORYS_CLI_AUTH_URL` and `APPSTORYS_CLI_CLIENT_ID`, for pointing at staging.
 
 ## Agent skill
 
@@ -117,7 +155,7 @@ appstorys-cli skill export --root ./my-app
 
 writes `.claude/skills/appstorys-integration/` (or use `--dir`): a `SKILL.md` workflow for a coding agent, a reference file per platform, and `reference/output.md` with the JSON schemas and exit codes. It's generated by the binary, so it always matches the CLI and SDK versions that exported it; after upgrading the CLI, re-run with `--force` to refresh it. `SKILL.md` is plain Markdown, so it also works as instructions for agents without skill support.
 
-The skill has the agent run `doctor`, apply `init` and `integrate` suggestions one at a time behind your confirmation, and re-check with `lint` and `doctor`. It forbids reading secrets, editing `project.pbxproj`, renaming screens, and committing or stashing your changes.
+The skill has the agent work through the `status` checklist from the top: preview each fix, apply it after your confirmation, and re-run `status` until it's complete or only manual items remain. It forbids reading secrets, editing `project.pbxproj`, renaming screens, and committing or stashing your changes.
 
 ## Configuration
 
@@ -133,6 +171,8 @@ init:
   token_expr: "Secrets.appstorysToken"   # the expression the generated init call uses
 ```
 
+`api` (`url`, `auth_url`, `client_id`) points the CLI at a different backend, and `link` is written by `appstorys-cli link` (see *Dashboard progress*).
+
 Other keys in the template (`platforms`, `include`, `exclude`, `wrappers`, `naming`, `screens`, `integrate`) are parsed but not applied yet.
 
 ## JSON output and exit codes
@@ -142,11 +182,11 @@ Every `--format json` command writes `{ "schemaVersion": 1, "data": ... }`; an e
 | Code | Meaning |
 | --- | --- |
 | 0 | Success |
-| 1 | `lint`, `validate` or `doctor` found errors or failing checks |
+| 1 | `status`, `lint`, `validate` or `doctor` found errors or failing checks |
 | 2 | Usage or config error |
 | 3 | No project detected, or the platform isn't supported by that command (iOS) |
 | 4 | Reserved for event registration (not in this version) |
-| 5 | Refused to write: dirty git tree, or `skill export` would overwrite a differing file without `--force` |
+| 5 | Refused: dirty git tree for `--apply`, `skill export` would overwrite a differing file without `--force`, or the repo is linked to a different app than the logged-in account |
 
 Failures other than exit 1 print `error: ...` on standard error.
 
