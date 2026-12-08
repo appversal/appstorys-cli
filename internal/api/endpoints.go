@@ -10,14 +10,15 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// Default endpoints. Empty until the backend publishes them; until then
-// they come from config (api.url, api.auth_url, api.client_id) or the
-// APPSTORYS_CLI_API_URL / APPSTORYS_CLI_AUTH_URL / APPSTORYS_CLI_CLIENT_ID
-// environment variables.
-const (
-	DefaultAPIURL   = ""
-	DefaultAuthURL  = ""
-	DefaultClientID = ""
+// Default endpoints: production. Config (api.url, api.auth_url,
+// api.client_id) or APPSTORYS_CLI_API_URL / APPSTORYS_CLI_AUTH_URL /
+// APPSTORYS_CLI_CLIENT_ID override them. There is no staging auth host, and
+// tokens are validated by the service that issued them, so the device flow
+// only works against production. Vars so tests can clear them.
+var (
+	DefaultAPIURL   = "https://backend.appstorys.com"
+	DefaultAuthURL  = "https://auth.appstorys.com"
+	DefaultClientID = "appstorys-cli"
 )
 
 // Every path the CLI calls, in one place so the contract is easy to
@@ -34,7 +35,7 @@ const Scope = "cli"
 
 // Endpoints says where the backend is.
 type Endpoints struct {
-	APIURL   string // asb, e.g. https://api.example.com
+	APIURL   string // asb, e.g. https://backend.appstorys.com
 	AuthURL  string // the OAuth host
 	ClientID string // the CLI's public OAuth client
 }

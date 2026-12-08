@@ -61,11 +61,21 @@ Specifics:
 
 The integration is done when `appstorys-cli status --format json` reports `Complete: true`. Otherwise, stop when only checks remain that the CLI cannot fix, and report each one with its `ID`, `Status` and `Reason`, plus the platform reference's explanation of why it is left manual. `appstorys-cli validate` is the CI-style lint gate (`--fail-on warning` makes warnings fail too).
 
-### 5. Report progress to the dashboard
+### 5. Verify on a device (linked repos only)
+
+Code checks can't prove the app really sends the right screen names. `verify` does, using the SDK's "Capture screen" button. Only start it when the developer agrees and can run the app, and ask them for the user id their debug build signs in as.
+
+1. `appstorys-cli verify --format json --user <id>` turns on screen capture for that test user (adding them as a test user if needed) and returns the checklist with `runtime.` checks. It stops with exit code 1 if `sdk.dependency`, `init.present` or `init.single` fail; fix those first.
+2. Tell the developer to open the app as that user, navigate to each screen listed in the `runtime.screen.captured:<name>` checks (or relaunch: the button appears after the next screen change), and tap "Capture screen" on each.
+3. Re-run `appstorys-cli verify --format json` to see progress. Each call is judged against the dashboard as it was when capture was turned on.
+4. A `runtime.screen.unexpected:<name>` failure means the app sent a screen name no screen call in the code uses, so campaigns targeting the code's name would miss it. Show the developer and ask which name is right; never rename a screen yourself.
+5. Finish with `appstorys-cli verify --format json --keep-capture=false`, which turns screen capture off again. Always do this, even if the developer stops early.
+
+### 6. Report progress to the dashboard
 
 If `.appstorys-cli.yaml` has a `link:` section, run `appstorys-cli status --push --actor agent` after each round of fixes, so the developer's dashboard shows the current checklist. It sends check results with file paths and the branch name hashed, never source code. A push warning doesn't change the result of the checks. If the repo isn't linked, tell the developer they can run `appstorys-cli link` themselves to see progress on the dashboard. Never run `link` or `unlink` yourself: logging in is the developer's action. `appstorys-cli status --push --dry-run` shows exactly what would be sent, without sending it.
 
-### 6. Hand off registration
+### 7. Hand off registration
 
 This CLI version has no `events register` command, so nothing is registered with AppStorys. Run `appstorys-cli events list` to show the developer the events, screens and widget positions the app now uses, and tell them registration is not available yet.
 

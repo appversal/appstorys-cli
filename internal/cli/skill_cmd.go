@@ -118,6 +118,11 @@ func skillOptions() (skill.Options, error) {
 				Payload:     StatusReport{},
 			},
 			{
+				Command:     "verify --format json",
+				Description: "The same `StatusReport` as `status`, plus `runtime.` checks comparing the screens captured from the running app with the screen names in the code. Exit code 1 when a `runtime.` check fails.",
+				Payload:     StatusReport{},
+			},
+			{
 				Command:     "scan --format json",
 				Description: "Every recognized SDK call site, sorted by file then line (`--group-by name` sorts by name). Narrow it with `--kind`, `--name` and `--platform`.",
 				Payload:     []extract.CallSite{},
@@ -167,7 +172,7 @@ func skillOptions() (skill.Options, error) {
 			"StatusReport.Summary":    "Check counts by status",
 			"StatusReport.Checks":     "The checklist, in the order to work through it",
 
-			"StatusCheck.ID":       "Stable across runs: `sdk.dependency`, `init.present`, `init.single`, `init.location`, `screens.discovered`, `screen.tracked:<screen>`, `screen.overlay:<screen>`, `lint` or `lint.<rule>[:<name>]`. A repeated ID gets `#2`, `#3`",
+			"StatusCheck.ID":       "Stable across runs: `sdk.dependency`, `init.present`, `init.single`, `init.location`, `screens.discovered`, `screen.tracked:<screen>`, `screen.overlay:<screen>`, `lint` or `lint.<rule>[:<name>]`; from `verify` also `runtime.screen.captured:<name>` and `runtime.screen.unexpected:<name>`. A repeated ID gets `#2`, `#3`",
 			"StatusCheck.Platform": "`android`, `flutter` or `react-native`",
 			"StatusCheck.Status":   "`pass`, `fail`, `warn`, `unknown` (the CLI couldn't tell; never treat as a pass) or `skip` (needs an earlier check to pass first)",
 			"StatusCheck.Title":    "What the check verifies",

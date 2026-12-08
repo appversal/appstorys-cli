@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -137,36 +138,24 @@ func gitState(root string) PushGit {
 // network failure only prints a warning, so it never changes what
 // `status` itself exits with.
 func pushStatus(ctx context.Context, app *App, report StatusReport, actor string) error {
-	link := app.Config.Link
-	if link.AppID == "" || link.PathKey == "" {
-		return &CLIError{Code: ExitUsageOrConfig, Err: errors.New("this repo isn't linked: run `appstorys-cli link` first")}
-	}
-	e, err := endpoints(app)
-	if err != nil {
+	client, err := linkedClient(ctx, app)
+	var cliErr *CLIError
+	if errors.As(err, &cliErr) {
 		return err
 	}
-	client, err := api.NewClient(ctx, e, api.NewTokenStore(e.AuthURL))
-	if err != nil {
-		return &CLIError{Code: ExitUsageOrConfig, Err: err}
-	}
-
-	id, err := client.WhoAmI(ctx)
 	if err != nil {
 		return pushFailure(app, err)
 	}
-	if id.AppID != link.AppID {
-		return &CLIError{Code: ExitRefused, Err: fmt.Errorf(
-			"not pushing: this repo is linked to app %s (%s) but you're logged in to the account for app %s (%s)",
-			link.AppName, link.AppID, id.AppName, id.AppID)}
-	}
+	link := app.Config.Link
 
 	payload := buildPushPayload(report, link.AppID, link.PathKey, actor, gitState(app.Root))
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	sum := sha256.Sum256(body)
-	res, err := client.PushReport(ctx, body, hex.EncodeToString(sum[:]))
+	// One key per push, reused across its retries, so a retried upload
+	// replays the same report instead of creating a second one.
+	res, err := client.PushReport(ctx, body, newUUID())
 	if err != nil {
 		return pushFailure(app, err)
 	}
@@ -178,11 +167,58 @@ func pushStatus(ctx context.Context, app *App, report StatusReport, actor string
 	return nil
 }
 
-func pushFailure(app *App, err error) error {
+// linkedClient returns a client for the repo's linked app. Problems the
+// developer must fix (not linked, expired login, another account's app)
+// come back as *CLIError; a network or backend failure as a plain error.
+func linkedClient(ctx context.Context, app *App) (*api.Client, error) {
+	link := app.Config.Link
+	if link.AppID == "" || link.PathKey == "" {
+		return nil, &CLIError{Code: ExitUsageOrConfig, Err: errors.New("this repo isn't linked: run `appstorys-cli link` first")}
+	}
+	e, err := endpoints(app)
+	if err != nil {
+		return nil, err
+	}
+	client, err := api.NewClient(ctx, e, api.NewTokenStore(e.AuthURL))
+	if err != nil {
+		return nil, &CLIError{Code: ExitUsageOrConfig, Err: err}
+	}
+	id, err := client.WhoAmI(ctx)
+	if err != nil {
+		if isAuthError(err) {
+			return nil, &CLIError{Code: ExitUsageOrConfig, Err: err}
+		}
+		return nil, err // a network or backend problem; the caller decides how loud to be
+	}
+	if id.AppID != link.AppID {
+		return nil, &CLIError{Code: ExitRefused, Err: fmt.Errorf(
+			"this repo is linked to app %s (%s) but you're logged in to the account for app %s (%s)",
+			link.AppName, link.AppID, id.AppName, id.AppID)}
+	}
+	return client, nil
+}
+
+func isAuthError(err error) bool {
 	var herr *api.HTTPError
-	if errors.Is(err, api.ErrLoginExpired) || (errors.As(err, &herr) && (herr.Status == 401 || herr.Status == 403)) {
+	return errors.Is(err, api.ErrLoginExpired) || (errors.As(err, &herr) && (herr.Status == 401 || herr.Status == 403))
+}
+
+func pushFailure(app *App, err error) error {
+	if isAuthError(err) {
 		return &CLIError{Code: ExitUsageOrConfig, Err: err}
 	}
 	fmt.Fprintf(app.ErrOut, "warning: couldn't push the integration report (the checks above are unaffected): %v\n", err)
 	return nil
+}
+
+// newUUID returns a random (version 4) UUID, the backend's Idempotency-Key
+// format.
+func newUUID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err) // crypto/rand doesn't fail on supported platforms
+	}
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }

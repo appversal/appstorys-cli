@@ -69,6 +69,7 @@ func NewRootCmd() *cobra.Command {
 	cmd.AddCommand(newStatusCmd())
 	cmd.AddCommand(newLinkCmd())
 	cmd.AddCommand(newUnlinkCmd())
+	cmd.AddCommand(newVerifyCmd())
 	cmd.AddCommand(newInitCmd())
 	cmd.AddCommand(newIntegrateCmd())
 	cmd.AddCommand(newSkillCmd())

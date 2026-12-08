@@ -61,22 +61,37 @@ type StatusReport struct {
 // buildStatus scans every detected, supported platform once and turns
 // doctor, lint, integrate and the dependency check into one checklist.
 func buildStatus(app *App) (StatusReport, error) {
+	report, _, err := buildStatusWithSites(app)
+	return report, err
+}
+
+// buildStatusWithSites is buildStatus that also returns each platform's
+// call sites, for commands (verify) that need them too.
+func buildStatusWithSites(app *App) (StatusReport, map[project.Platform][]extract.CallSite, error) {
 	supported, err := detectSupported(app, nil)
 	if err != nil {
-		return StatusReport{}, err
+		return StatusReport{}, nil, err
 	}
 
 	report := StatusReport{CLIVersion: Version}
+	sitesBy := map[project.Platform][]extract.CallSite{}
 	for _, info := range supported {
-		checks, err := statusPlatform(app, info)
+		checks, sites, err := statusPlatform(app, info)
 		if err != nil {
-			return StatusReport{}, err
+			return StatusReport{}, nil, err
 		}
+		sitesBy[info.Platform] = sites
 		report.Platforms = append(report.Platforms, string(info.Platform))
 		report.Checks = append(report.Checks, checks...)
 	}
-
 	report.Checks = uniqueCheckIDs(report.Checks)
+	summarize(&report)
+	return report, sitesBy, nil
+}
+
+// summarize recomputes Summary and Complete from Checks.
+func summarize(report *StatusReport) {
+	report.Summary = StatusSummary{}
 	for _, c := range report.Checks {
 		switch c.Status {
 		case CheckPass:
@@ -92,30 +107,29 @@ func buildStatus(app *App) (StatusReport, error) {
 		}
 	}
 	report.Complete = report.Summary.Fail == 0 && report.Summary.Unknown == 0 && report.Summary.Skip == 0
-	return report, nil
 }
 
-func statusPlatform(app *App, info project.ProjectInfo) ([]StatusCheck, error) {
+func statusPlatform(app *App, info project.ProjectInfo) ([]StatusCheck, []extract.CallSite, error) {
 	platform := string(info.Platform)
 	sites, err := scanPlatform(app, info)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sm, err := symbols.LoadPlatform(platform)
 	if err != nil {
-		return nil, &CLIError{Code: ExitUsageOrConfig, Err: fmt.Errorf("loading %s symbol map: %w", platform, err)}
+		return nil, nil, &CLIError{Code: ExitUsageOrConfig, Err: fmt.Errorf("loading %s symbol map: %w", platform, err)}
 	}
 	doctor, err := doctorPlatform(app, info, sites)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	suggestions, err := integratePlatform(app, info, sites)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	dep, err := detectSDKDependency(app.Root, info.Platform)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	cmd := cliCommand(app.Root)
@@ -127,7 +141,7 @@ func statusPlatform(app *App, info project.ProjectInfo) ([]StatusCheck, error) {
 	for i := range checks {
 		checks[i].Platform = platform
 	}
-	return checks, nil
+	return checks, sites, nil
 }
 
 // cliCommand returns a function that renders a CLI invocation the

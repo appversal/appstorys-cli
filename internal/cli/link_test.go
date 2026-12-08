@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -31,6 +32,21 @@ type fakeBackend struct {
 	mu      sync.Mutex
 	pushes  [][]byte
 	headers []http.Header
+
+	// verify: screens returns the screen list for the nth list-screens
+	// call (0-based); calls records every request body by path.
+	screens   func(n int) []map[string]any
+	testUsers []map[string]any
+	listCalls int
+	calls     map[string][]string
+	// captureRefused makes enable/disable answer 207 with nothing updated.
+	captureRefused bool
+}
+
+func (b *fakeBackend) called(path string) []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.calls[path]
 }
 
 func newFakeBackend(t *testing.T) *fakeBackend {
@@ -74,6 +90,41 @@ func newFakeBackend(t *testing.T) *fakeBackend {
 			writeJSON(w, map[string]any{"id": "r1", "dashboard_url": "https://dash.example/r1"})
 		}
 	})
+	record := func(r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		b.mu.Lock()
+		if b.calls == nil {
+			b.calls = map[string][]string{}
+		}
+		b.calls[r.URL.Path] = append(b.calls[r.URL.Path], string(body))
+		b.mu.Unlock()
+	}
+	mux.HandleFunc("/api/v1/appinfo/list-screens/", func(w http.ResponseWriter, r *http.Request) {
+		b.mu.Lock()
+		n := b.listCalls
+		b.listCalls++
+		b.mu.Unlock()
+		var list []map[string]any
+		if b.screens != nil {
+			list = b.screens(n)
+		}
+		writeJSON(w, map[string]any{"screenList": list})
+	})
+	mux.HandleFunc("/api/v1/users/list-test-users/", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"test_users": b.testUsers})
+	})
+	for _, p := range []string{"/api/v1/users/add-test-users/", "/api/v1/users/enable-screen-capture/", "/api/v1/users/disable-screen-capture/"} {
+		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
+			record(r)
+			if b.captureRefused && strings.Contains(r.URL.Path, "screen-capture") {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusMultiStatus)
+				_ = json.NewEncoder(w).Encode(map[string]any{"warning": "Screen capture enabled for some users, but not all.", "updated": 0, "expected": 1})
+				return
+			}
+			writeJSON(w, map[string]any{"success": "ok"})
+		})
+	}
 	b.Server = httptest.NewServer(mux)
 	t.Cleanup(b.Close)
 	return b
@@ -200,7 +251,7 @@ func TestLinkThenPush(t *testing.T) {
 		t.Errorf("SettingsScreen check = %+v", settings)
 	}
 	h := b.headers[0]
-	if h.Get("Authorization") != "Bearer tok-1" || len(h.Get("Idempotency-Key")) != 64 {
+	if h.Get("Authorization") != "Bearer tok-1" || !uuidRE.MatchString(h.Get("Idempotency-Key")) {
 		t.Errorf("headers = %v", h)
 	}
 }
@@ -273,7 +324,16 @@ func TestPushDryRunSendsNothing(t *testing.T) {
 	}
 }
 
+var uuidRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
 func TestEndpointsNotConfigured(t *testing.T) {
+	// With no defaults (a build pointed nowhere) and no config, link
+	// refuses instead of guessing.
+	for _, d := range []*string{&api.DefaultAPIURL, &api.DefaultAuthURL, &api.DefaultClientID} {
+		old := *d
+		*d = ""
+		t.Cleanup(func() { *d = old })
+	}
 	dir := t.TempDir()
 	_, _, err := run(t, "--root", dir, "link")
 	wantExit(t, err, ExitUsageOrConfig)

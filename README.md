@@ -139,13 +139,15 @@ Every command takes `--root <dir>` (default: the current directory) and `--confi
 appstorys-cli link                        # once per machine; approve the code in the dashboard
 appstorys-cli status --push               # check, then upload the checklist
 appstorys-cli status --push --dry-run     # print exactly what would be sent, send nothing
+appstorys-cli verify --user <id>          # prove it on a device with the SDK's Capture screen button
 ```
 
 - **Login.** `link` uses a device code: it prints a URL and a code, and you approve it in the dashboard. The login is stored in the OS keychain (or, where there is none, a file only your user can read). `unlink` removes it.
 - **What `link` writes.** A `link:` section in `.appstorys-cli.yaml` with your app's ID and name, and a random `path_key`. Commit it. `status --push` refuses to upload when you're logged in to a different account than the repo is linked to.
 - **What is sent.** Check IDs, statuses, titles and reasons, screen, event and position names (they're the dashboard's targeting keys), the commit hash, whether the tree is dirty, whether it's the default branch, the CLI version, and who ran it (`--actor human|agent`). File paths and the branch name are HMAC-hashed with `path_key`, which is never sent, so the backend can't reverse them. No source code, no absolute paths, no tokens.
 - **Failures.** A network or backend error prints a warning and leaves the exit code to the checks. Not being linked, or an expired login, is an error (exit 2).
-- **Backend location.** `api.url`, `api.auth_url` and `api.client_id` in `.appstorys-cli.yaml`, or `APPSTORYS_CLI_API_URL`, `APPSTORYS_CLI_AUTH_URL` and `APPSTORYS_CLI_CLIENT_ID`, for pointing at staging.
+- **`verify`.** Static checks can't prove what the running app sends. `verify` turns on screen capture for a test user (`--user`, the id your debug build signs in as; added as a test user if needed), so the app shows the SDK's "Capture screen" button after the next screen change. As you capture each screen, it's ticked off against the screen names in the code. A screen captured under a name no screen call uses fails: campaigns targeting the code's name would silently miss it. It waits up to `--wait` (10 minutes; Ctrl-C to finish early) and turns screen capture back off when it exits. With `--format json` it takes one snapshot and leaves capture on, for agents that check in several calls; `--keep-capture=false` ends it. `--push` uploads the code and device checks together.
+- **Backend location.** Production by default (`https://backend.appstorys.com`, login at `https://auth.appstorys.com`). Override with `api.url`, `api.auth_url` and `api.client_id` in `.appstorys-cli.yaml`, or `APPSTORYS_CLI_API_URL`, `APPSTORYS_CLI_AUTH_URL` and `APPSTORYS_CLI_CLIENT_ID`.
 
 ## Agent skill
 
