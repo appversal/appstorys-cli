@@ -355,6 +355,8 @@ func screenDiscoveryScope(p project.Platform) string {
 		return "MaterialApp(routes:) and go_router routes"
 	case project.ReactNative:
 		return "React Navigation screens (JSX and static API)"
+	case project.IOS:
+		return "UIViewController subclasses (SwiftUI destinations aren't discovered yet)"
 	default:
 		return "no screens on this platform yet"
 	}

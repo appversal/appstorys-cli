@@ -1,6 +1,11 @@
-## The CLI does not support iOS yet
+## iOS is supported
 
-`appstorys-cli` detects an iOS project but has no scanner, doctor, init or integrate for it (the SDK is binary-only, so there is no source to derive symbols from). Every command that needs one exits with code 3 and an "aren't supported" message. Do not try to work around that. Instead, integrate by hand from the facts below, which come from the project's SDK notes and are **not verified by the CLI**, and tell the developer that nothing here was checked automatically.
+`appstorys-cli` detects an iOS project and runs `scan`, `lint`, `validate`, `doctor`, `init`, `integrate` and `status` on it. Symbols come from the released xcframework's `.swiftinterface` (the SDK is binary-only, so there is no Swift source to read), which is why the call shapes below are exact.
+
+Two gaps to know about:
+
+- **SwiftUI destinations aren't discovered.** `doctor` finds screens from `UIViewController` subclasses. `NavigationLink`, `.navigationDestination`, `TabView` and `.sheet` destinations aren't seen, so a SwiftUI app gets the init, overlay-host and lint checks but no per-screen rows. Say so rather than implying the app was fully checked.
+- **`project.pbxproj` and `Info.plist` are never edited.** Adding the SPM package and mapping the token build setting stay manual — print the steps.
 
 ## SDK facts (SwiftUI and UIKit)
 
@@ -10,7 +15,7 @@
 - **Overlay host:** `.withAppStorysOverlays()` once on the root view (SwiftUI); `attachOverlaysToKeyWindow()` or the same modifier on the root view (UIKit).
 - **Screens:** `.trackAppStorysScreen("Name")` on each destination view (SwiftUI). In UIKit, `trackAppStorysScreen("Name")` in `viewDidAppear` and `untrackAppStorysScreen("Name")` (or `hideAllCampaignsForDisappearingScreen`) in `viewDidDisappear`.
 - **Events:** `triggerEvent("Name", metadata: [...])`, with campaign-ID, async and instance variants.
-- **Placements and tags:** `AppStorys.Stories`, `Widget(position:)`, `Widgets`, `Milestone(position:)`; tag an element with `.captureAppStorysTag("id")` or `UIView.appStorysTag`.
+- **Placements and tags:** `AppStorys.Stories`, `Widget(position:)`, `Widgets`, `Milestone(position:)`; tag an element with `.captureAppStorysTag("id")` or `UIView.appStorysTag`. iOS has no Reels placement.
 - **Names:** screen names and widget positions are exact-match targeting keys. Never rename existing ones.
 
 Ask the developer to confirm every screen name before you add it, and hand over the list of edits you made.

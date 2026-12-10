@@ -221,7 +221,7 @@ func skillOptions() (skill.Options, error) {
 			{Code: ExitOK, Meaning: "Success; no findings at or above the threshold"},
 			{Code: ExitFindings, Meaning: "`status`, `lint`, `validate` or `doctor` found errors or failing checks (their output has the details)"},
 			{Code: ExitUsageOrConfig, Meaning: "Usage or config error (bad flag, bad value, unreadable config)"},
-			{Code: ExitProjectUnsupported, Meaning: "No project detected under `--root`, or its platform isn't supported by that command (iOS isn't supported yet)"},
+			{Code: ExitProjectUnsupported, Meaning: "No project detected under `--root`, or the platform isn't supported by that command"},
 			{Code: ExitRegistrationFailed, Meaning: "Registration failed; unused in this version, which has no `events register`"},
 			{Code: ExitRefused, Meaning: "Refused: dirty git tree for `--apply`, an existing file differs for `skill export` without `--force`, or the repo is linked to a different app than the logged-in account"},
 		},
