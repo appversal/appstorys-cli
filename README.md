@@ -15,9 +15,9 @@ The AppStorys SDK never tells you when it's misplaced. A missing overlay host, a
 | Android (Kotlin, Compose and XML) | yes | manifest Activities | yes, including Gradle | Compose `NavHost`, Activities |
 | Flutter (Dart) | yes | `MaterialApp(routes:)`, `go_router` | `main()` | `initState`, existing `Stack` |
 | React Native (TS/JS) | yes | React Navigation, JSX and static API | root `useEffect` | wraps JSX in `<AppStorys.Screen>` |
-| iOS (Swift) | not yet | not yet | not yet | not yet |
+| iOS (Swift, SwiftUI + UIKit) | yes | UIViewController subclasses | yes | UIViewController `viewDidAppear`, SwiftUI root view |
 
-Only the latest SDK version of each platform is supported. `appstorys-cli version` prints them. On iOS the CLI detects the project and stops with exit code 3.
+Only the latest SDK version of each platform is supported. `appstorys-cli version` prints them.
 
 A project is detected from files at `--root`: `settings.gradle(.kts)` plus `build.gradle(.kts)` (Android), a `pubspec.yaml` mentioning Flutter, a `package.json` depending on `react-native`, or `Package.swift` / a `*.xcodeproj` (iOS). Point `--root` at the app itself, not a monorepo parent.
 
@@ -186,7 +186,7 @@ Every `--format json` command writes `{ "schemaVersion": 1, "data": ... }`; an e
 | 0 | Success |
 | 1 | `status`, `lint`, `validate` or `doctor` found errors or failing checks |
 | 2 | Usage or config error |
-| 3 | No project detected, or the platform isn't supported by that command (iOS) |
+| 3 | No project detected under `--root`, or the platform isn't supported by that command |
 | 4 | Reserved for event registration (not in this version) |
 | 5 | Refused: dirty git tree for `--apply`, `skill export` would overwrite a differing file without `--force`, or the repo is linked to a different app than the logged-in account |
 
@@ -202,7 +202,10 @@ appstorys-cli validate --root ./my-app --fail-on warning --format sarif > appsto
 
 ## Limitations
 
-- **iOS isn't supported.** The SDK is binary-only, so there's no source to derive symbols from.
+- **iOS symbols come from the binary SDK.** The SDK ships as an xcframework with no Swift source, so `internal/symbols/ios.yaml` is generated from the released `.swiftinterface`. Symbols are limited to what that interface exposes.
+- **iOS screens are discovered from UIKit view controllers.** SwiftUI destination discovery (`NavigationLink`, `.navigationDestination`, `TabView`, `.sheet`) isn't implemented yet — the same block-containment gap the Android side has for Compose `NavHost`. A SwiftUI app still gets the init, overlay-host and lint checks.
+- **iOS has no per-screen overlay host.** There is one `.withAppStorysOverlays()` on the root view (or `attachOverlaysToKeyWindow()`), so the overlay column in `doctor` is app-wide.
+- **iOS dependency wiring and token storage are manual.** `project.pbxproj` and `Info.plist` are never edited, so the SPM package and the `AppStorysAPIToken` build setting are printed as steps after `init`.
 - **`doctor` and `integrate` are heuristics.** They match a screen to its source file, and only see routes registered the common way: manifest Activities and Compose `NavHost` (Android), `MaterialApp(routes:)` and `go_router`'s `GoRoute` including nested routes (Flutter), `<X.Screen component={Y} />` and the static `createXNavigator({ screens: { X: Y } })` API (React Native). Routes registered through `onGenerateRoute`, `Navigator.push`, a render-prop `Screen` child, or a static screen given as an object instead of a plain component, aren't seen.
 - **Dependency setup is only automated on Android.** Flutter (`pubspec.yaml`, desugaring) and React Native (npm packages and peer dependencies, Babel plugin, root wrappers, `appstorys.d.ts`) are printed as manual steps after `init --apply`.
 - **Flutter `init` puts the call first in `main()`**, which can land above `WidgetsFlutterBinding.ensureInitialized()`; check the order after applying.

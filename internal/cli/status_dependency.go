@@ -33,6 +33,8 @@ func detectSDKDependency(root string, p project.Platform) (sdkDependency, error)
 		return flutterSDKDependency(root)
 	case project.ReactNative:
 		return reactNativeSDKDependency(root)
+	case project.IOS:
+		return iosSDKDependency(root)
 	default:
 		return sdkDependency{}, nil
 	}
@@ -174,6 +176,61 @@ func reactNativeSDKDependency(root string) (sdkDependency, error) {
 		dep.Version = v
 	}
 	return dep, nil
+}
+
+const iosPackage = "Appstorys_iOS"
+
+// iosVersionRe matches the first quoted string on a Package.swift line
+// that starts with a digit — the version requirement in
+// `.package(url: "...", from: "5.0.3")`.
+var iosVersionRe = regexp.MustCompile(`"([0-9][^"]*)"`)
+
+// iosSDKDependency reads Swift Package Manager's files. Package.resolved
+// pins the exact version when it exists; Package.swift declares the
+// requirement.
+func iosSDKDependency(root string) (sdkDependency, error) {
+	if data, err := os.ReadFile(filepath.Join(root, "Package.resolved")); err == nil {
+		var resolved struct {
+			Pins []struct {
+				Identity string `json:"identity"`
+				Location string `json:"location"`
+				State    struct {
+					Version string `json:"version"`
+				} `json:"state"`
+			} `json:"pins"`
+		}
+		if json.Unmarshal(data, &resolved) == nil {
+			for _, p := range resolved.Pins {
+				identity := strings.ToLower(p.Identity)
+				location := strings.ToLower(p.Location)
+				if identity != "appstorys_ios" && !strings.Contains(location, "appstorys_ios") {
+					continue
+				}
+				if p.State.Version != "" {
+					return sdkDependency{Found: true, Version: p.State.Version, File: "Package.resolved", Line: lineOf(data, p.Identity)}, nil
+				}
+			}
+		}
+	}
+
+	data, err := os.ReadFile(filepath.Join(root, "Package.swift"))
+	if os.IsNotExist(err) {
+		return sdkDependency{}, nil
+	}
+	if err != nil {
+		return sdkDependency{}, fmt.Errorf("reading Package.swift: %w", err)
+	}
+	for i, line := range strings.Split(string(data), "\n") {
+		if !strings.Contains(strings.ToLower(line), strings.ToLower(iosPackage)) {
+			continue
+		}
+		dep := sdkDependency{Found: true, File: "Package.swift", Line: i + 1}
+		if m := iosVersionRe.FindStringSubmatch(line); m != nil {
+			dep.Version = m[1]
+		}
+		return dep, nil
+	}
+	return sdkDependency{}, nil
 }
 
 func lineOf(data []byte, needle string) int {

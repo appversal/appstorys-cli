@@ -7,7 +7,7 @@ func TestLoadAllPlatforms(t *testing.T) {
 		"android":      "5.0.2",
 		"flutter":      "5.0.2",
 		"react-native": "5.0.0",
-		"ios":          "5.0.0",
+		"ios":          "5.0.3",
 	}
 
 	maps, err := Load()
@@ -43,7 +43,7 @@ func TestLoadPlatformSingle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadPlatform(\"ios\") error = %v", err)
 	}
-	if m.SDKVersion != "5.0.0" {
-		t.Errorf("ios sdk_version = %q, want %q", m.SDKVersion, "5.0.0")
+	if m.SDKVersion != "5.0.3" {
+		t.Errorf("ios sdk_version = %q, want %q", m.SDKVersion, "5.0.3")
 	}
 }

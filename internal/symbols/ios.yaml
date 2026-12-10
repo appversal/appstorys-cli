@@ -1,10 +1,97 @@
 platform: ios
-sdk_version: "5.0.0"
+sdk_version: "5.0.3"
 import: AppStorys_iOS
-receivers: [AppStorys, AppStorys.shared]
-# symbols / reserved_events / merged_metadata_keys are populated in
-# Phase 1 from the .swiftinterface in the released xcframework
-# (Appstorys_iOS is binary-only; there is no Swift source to read).
-symbols: []
-reserved_events: []
+receivers: [AppStorys]
+# Generated from the released xcframework's .swiftinterface
+# (AppStorys_iOS 5.0.3, arm64-apple-ios.swiftinterface). The SDK is
+# binary-only, so the interface is the only source of truth for the call
+# surface; every symbol below was read out of it.
+#
+# The "*.method" form is the wildcard receiver. SwiftUI exposes part of
+# the SDK as view modifiers called on an arbitrary view
+# (`Text("x").trackAppStorysScreen("Home")`, `.withAppStorysOverlays()`,
+# `.captureAppStorysTag("id")`), so no canonical receiver can describe
+# them.
+#
+# `AppStorys.shared.` is accepted anywhere `AppStorys.` is (the singleton
+# accessor), the same way Android's `getInstance()` is.
+symbols:
+  # static func initialize(apiKey:***), and the async instance form
+  # AppStorys.shared.appstorys(apiKey:***)
+  - concept: init
+    call: AppStorys.initialize
+  - concept: init
+    call: AppStorys.appstorys
+
+  # static/instance func trackScreen(_ screenName:...), plus the SwiftUI
+  # view modifier and the UIKit view-controller methods
+  # trackAppStorysScreen(_ screenName:) / untrackAppStorysScreen(_:)
+  - concept: screen
+    call: AppStorys.trackScreen
+    name_arg: {positional: 0}
+  - concept: screen
+    call: "*.trackAppStorysScreen"
+    name_arg: {positional: 0}
+  - concept: screen
+    call: "*.untrackAppStorysScreen"
+    name_arg: {positional: 0}
+
+  # nonisolated static/instance func triggerEvent(_ eventType:metadata:),
+  # its async twin triggerEventAsync, and the instance
+  # trackEvents(eventType:campaignId:metadata:)
+  - concept: event
+    call: AppStorys.triggerEvent
+    name_arg: {positional: 0}
+    props_arg: {named: metadata}
+  - concept: event
+    call: AppStorys.triggerEventAsync
+    name_arg: {positional: 0}
+    props_arg: {named: metadata}
+  - concept: event
+    call: AppStorys.trackEvents
+    name_arg: {named: eventType}
+    props_arg: {named: metadata}
+
+  # SwiftUI: one .withAppStorysOverlays() on the root view.
+  # UIKit: AppStorys.attachOverlaysToKeyWindow().
+  - concept: overlay-host
+    call: "*.withAppStorysOverlays"
+  - concept: overlay-host
+    call: AppStorys.attachOverlaysToKeyWindow
+
+  # Inline placements are SwiftUI views nested under AppStorys.
+  # Widget/Milestone take a `position:`; Stories/Widgets take none.
+  # iOS has no Reels placement (that is Android-only).
+  - concept: placement
+    call: AppStorys.Widget
+    position_arg: {named: position}
+  - concept: placement
+    call: AppStorys.Widgets
+    position_arg: {named: position}
+  - concept: placement
+    call: AppStorys.Milestone
+    position_arg: {named: position}
+  - concept: placement
+    call: AppStorys.Stories
+
+  # UIView: .appStorysTag(_:) / .appStorysWidgetTag(_:)
+  # View:   .captureAppStorysTag(_:) / .captureAppStorysWidgetTag(_:)
+  - concept: tag
+    call: "*.appStorysTag"
+    name_arg: {positional: 0}
+  - concept: tag
+    call: "*.appStorysWidgetTag"
+    name_arg: {positional: 0}
+  - concept: tag
+    call: "*.captureAppStorysTag"
+    name_arg: {positional: 0}
+  - concept: tag
+    call: "*.captureAppStorysWidgetTag"
+    name_arg: {positional: 0}
+# Same list as Android: the F2 table gives one reserved set for all
+# platforms and only Flutter adds "closed".
+reserved_events: [viewed, clicked, "csat captured", "survey captured",
+                  shared, SurveySubmitted, SurveyDismissed, ThankYouCTAClicked]
+# The metadata-key-overwritten rule's F2 row lists Android, Flutter and RN
+# only, so iOS carries no list.
 merged_metadata_keys: []

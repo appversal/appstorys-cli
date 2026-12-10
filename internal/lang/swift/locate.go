@@ -1,0 +1,226 @@
+package swift
+
+import (
+	"strings"
+
+	sitter "github.com/tree-sitter/go-tree-sitter"
+)
+
+// LocateClassBody finds className's declaration and returns the byte
+// offset just after its class_body's opening "{", for inserting a first
+// member. found is false if the type doesn't exist.
+func LocateClassBody(tree *sitter.Tree, src []byte, className string) (int, bool) {
+	classNode := findClassNode(tree, src, className)
+	if classNode == nil {
+		return 0, false
+	}
+	body := findChildKind(classNode, "class_body")
+	if body == nil {
+		return 0, false
+	}
+	return int(body.StartByte()) + 1, true
+}
+
+// LocateClassMethod finds className's method named methodName and
+// returns the byte offset just after its body's opening "{", for
+// inserting a first statement. found is false if the type or method
+// doesn't exist.
+func LocateClassMethod(tree *sitter.Tree, src []byte, className, methodName string) (int, bool) {
+	classNode := findClassNode(tree, src, className)
+	if classNode == nil {
+		return 0, false
+	}
+	var found int
+	ok := false
+	var walk func(n *sitter.Node)
+	walk = func(n *sitter.Node) {
+		if ok {
+			return
+		}
+		if n.Kind() == "function_declaration" && declaredName(n, src) == methodName {
+			if at, has := methodInsertPoint(n, src); has {
+				found, ok = at, true
+				return
+			}
+		}
+		for i := range n.ChildCount() {
+			walk(n.Child(i))
+		}
+	}
+	walk(classNode)
+	return found, ok
+}
+
+// methodInsertPoint returns where a first statement belongs inside fn:
+// right after the opening brace, or after a leading `super.<method>(...)`
+// call, which Swift convention keeps first (inserting before it would
+// put tracking ahead of the superclass's own setup).
+func methodInsertPoint(fn *sitter.Node, src []byte) (int, bool) {
+	fb := findChildKind(fn, "function_body")
+	if fb == nil {
+		if at, has := functionBodyStart(fn); has {
+			return at, true
+		}
+		return 0, false
+	}
+	if stmts := findChildKind(fb, "statements"); stmts != nil {
+		if first := firstStatement(stmts); first != nil && isSuperCall(first, src) {
+			return int(first.EndByte()), true
+		}
+	}
+	return int(fb.StartByte()) + 1, true
+}
+
+func firstStatement(stmts *sitter.Node) *sitter.Node {
+	for i := range stmts.ChildCount() {
+		c := stmts.Child(i)
+		if c.IsNamed() && c.Kind() != "comment" {
+			return c
+		}
+	}
+	return nil
+}
+
+func isSuperCall(n *sitter.Node, src []byte) bool {
+	return n.Kind() == "call_expression" && strings.HasPrefix(n.Utf8Text(src), "super.")
+}
+
+// functionBodyStart returns the byte offset just after a function's
+// opening brace. tree-sitter-swift wraps the body in function_body, but
+// a protocol requirement or a declaration without a body has none.
+func functionBodyStart(fn *sitter.Node) (int, bool) {
+	if fb := findChildKind(fn, "function_body"); fb != nil {
+		return int(fb.StartByte()) + 1, true
+	}
+	for i := range fn.ChildCount() {
+		c := fn.Child(i)
+		if c.Kind() == "{" {
+			return int(c.EndByte()), true
+		}
+	}
+	return 0, false
+}
+
+// LocateWindowGroupContent returns the byte offset just before the
+// closing brace of a SwiftUI `WindowGroup { ... }` closure, so a view
+// modifier can be appended to the root view. found is false when there
+// is no WindowGroup call.
+func LocateWindowGroupContent(tree *sitter.Tree, src []byte) (int, bool) {
+	var found int
+	ok := false
+	var walk func(n *sitter.Node)
+	walk = func(n *sitter.Node) {
+		if ok {
+			return
+		}
+		if n.Kind() == "call_expression" {
+			if callee := n.Child(0); callee != nil && callee.Utf8Text(src) == "WindowGroup" {
+				if suffix := findChildKind(n, "call_suffix"); suffix != nil {
+					if lam := findChildKind(suffix, "lambda_literal"); lam != nil {
+						// Right after the root view expression, so a
+						// modifier chain appends cleanly.
+						if last := lastExpression(lam); last != nil {
+							found, ok = int(last.EndByte()), true
+							return
+						}
+					}
+				}
+			}
+		}
+		for i := range n.ChildCount() {
+			walk(n.Child(i))
+		}
+	}
+	walk(tree.RootNode())
+	return found, ok
+}
+
+// lastExpression returns the end-most expression of a closure body.
+// A closure body is a single `statements` node that also spans the
+// trailing whitespace up to the closing brace, so it descends one level
+// to reach the final statement's real end.
+func lastExpression(lam *sitter.Node) *sitter.Node {
+	last := lastNamedNonComment(lam)
+	if last != nil && last.Kind() == "statements" {
+		if inner := lastNamedNonComment(last); inner != nil {
+			return inner
+		}
+	}
+	return last
+}
+
+func lastNamedNonComment(n *sitter.Node) *sitter.Node {
+	var last *sitter.Node
+	for i := range n.ChildCount() {
+		c := n.Child(i)
+		if !c.IsNamed() || c.Kind() == "comment" {
+			continue
+		}
+		last = c
+	}
+	return last
+}
+
+// LocateClassInitializer finds className's `init` declaration and returns
+// the byte offset for its first statement. Swift's initializers parse as
+// init_declaration, not function_declaration, so LocateClassMethod can't
+// see them.
+func LocateClassInitializer(tree *sitter.Tree, src []byte, className string) (int, bool) {
+	classNode := findClassNode(tree, src, className)
+	if classNode == nil {
+		return 0, false
+	}
+	body := findChildKind(classNode, "class_body")
+	if body == nil {
+		return 0, false
+	}
+	for _, c := range namedChildren(body) {
+		if c.Kind() != "init_declaration" {
+			continue
+		}
+		if at, ok := methodInsertPoint(c, src); ok {
+			return at, true
+		}
+	}
+	return 0, false
+}
+
+// AppEntryPoint returns the type that should host the init call: the
+// @main App type (a type whose supertypes include App), or failing that
+// the app delegate. found is false when neither exists.
+func AppEntryPoint(classes []ClassInfo) (ClassInfo, bool) {
+	for _, c := range classes {
+		for _, s := range c.Supertypes {
+			if s == "App" {
+				return c, true
+			}
+		}
+	}
+	for _, c := range classes {
+		for _, s := range c.Supertypes {
+			if s == "UIApplicationDelegate" {
+				return c, true
+			}
+		}
+	}
+	return ClassInfo{}, false
+}
+
+func findClassNode(tree *sitter.Tree, src []byte, className string) *sitter.Node {
+	var found *sitter.Node
+	var walk func(n *sitter.Node)
+	walk = func(n *sitter.Node) {
+		if found != nil {
+			return
+		}
+		if n.Kind() == "class_declaration" && declaredName(n, src) == className {
+			found = n
+			return
+		}
+		for i := range n.ChildCount() {
+			walk(n.Child(i))
+		}
+	}
+	walk(tree.RootNode())
+	return found
+}

@@ -72,6 +72,19 @@ func newInitCmd() *cobra.Command {
 						manualNotes = append(manualNotes, "Flutter: add appstorys_sdk_3_0 to pubspec.yaml and enable Android core library desugaring — not yet automated.")
 					}
 					suggestions = append(suggestions, s...)
+				case project.IOS:
+					sites, err := scanPlatform(app, info)
+					if err != nil {
+						return err
+					}
+					s, err := planInitSwift(app, sites)
+					if err != nil {
+						return err
+					}
+					if len(s) > 0 {
+						manualNotes = append(manualNotes, "iOS: "+iosManualSteps+".")
+					}
+					suggestions = append(suggestions, s...)
 				default:
 					return &CLIError{Code: ExitProjectUnsupported, Err: fmt.Errorf(
 						"init doesn't support %s yet (only android, react-native and flutter are implemented so far)", info.Platform)}

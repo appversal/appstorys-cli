@@ -151,11 +151,22 @@ func TestStatusIDsAreUnique(t *testing.T) {
 	}
 }
 
-func TestStatusUnsupportedPlatform(t *testing.T) {
-	cmd := NewRootCmd()
-	cmd.SetOut(&bytes.Buffer{})
-	cmd.SetArgs([]string{"--root", "../../testdata/fixtures/ios/minimal", "status"})
-	wantExit(t, cmd.Execute(), ExitProjectUnsupported)
+// iOS used to be detected but unsupported: every scanner command exited
+// 3. It now runs the same pipeline as the other platforms, so status must
+// produce a checklist rather than ExitProjectUnsupported.
+func TestStatusIOSIsSupported(t *testing.T) {
+	for _, root := range []string{
+		"../../testdata/fixtures/ios/minimal",
+		"../../testdata/fixtures/ios/sample-app",
+	} {
+		cmd := NewRootCmd()
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetArgs([]string{"--root", root, "status"})
+		var cliErr *CLIError
+		if err := cmd.Execute(); errors.As(err, &cliErr) && cliErr.Code == ExitProjectUnsupported {
+			t.Errorf("status %s = ExitProjectUnsupported, want a checklist (err=%v)", root, err)
+		}
+	}
 }
 
 func writeFiles(t *testing.T, files map[string]string) string {

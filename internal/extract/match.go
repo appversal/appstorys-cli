@@ -131,6 +131,14 @@ func splitQualified(qualified string) (method, receiver string) {
 //     "Modifier" for Android's tag call) gets no aliasing: only an
 //     exact match counts.
 func receiverMatches(expected, actual string, canonicalReceivers, aliasReceivers []string) bool {
+	// "*" is the wildcard receiver: the symbol matches on any receiver.
+	// SwiftUI exposes part of the iOS SDK as view modifiers
+	// (`Text("x").trackAppStorysScreen("Home")`, `.withAppStorysOverlays()`,
+	// `.captureAppStorysTag("id")`) whose receiver is whatever view they
+	// are applied to, so no canonical receiver can describe them.
+	if expected == "*" {
+		return true
+	}
 	if expected == actual {
 		return true
 	}
@@ -140,7 +148,9 @@ func receiverMatches(expected, actual string, canonicalReceivers, aliasReceivers
 	if !slices.Contains(canonicalReceivers, expected) {
 		return false
 	}
-	if actual == expected+".getInstance" {
+	// The SDK singleton is reached through an accessor on some
+	// platforms: Kotlin's `getInstance()`, Swift's `.shared`.
+	if actual == expected+".getInstance" || actual == expected+".shared" {
 		return true
 	}
 	return slices.Contains(aliasReceivers, actual)

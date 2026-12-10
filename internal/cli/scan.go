@@ -13,17 +13,18 @@ import (
 	"github.com/appversal/appstorys-cli/internal/lang/androidxml"
 	"github.com/appversal/appstorys-cli/internal/lang/dart"
 	"github.com/appversal/appstorys-cli/internal/lang/kotlin"
+	"github.com/appversal/appstorys-cli/internal/lang/swift"
 	"github.com/appversal/appstorys-cli/internal/lang/ts"
 	"github.com/appversal/appstorys-cli/internal/parse"
 	"github.com/appversal/appstorys-cli/internal/project"
 	"github.com/appversal/appstorys-cli/internal/symbols"
 )
 
-// scanSupportedPlatforms is deliberately narrower than project.AllPlatforms:
-// extraction doesn't exist for iOS yet (the SDK is binary-only; symbols
-// would need to come from a .swiftinterface file, not available
-// locally).
-var scanSupportedPlatforms = []project.Platform{project.Android, project.Flutter, project.ReactNative}
+// scanSupportedPlatforms is every platform with an extractor. It matches
+// project.AllPlatforms: iOS extracts from Swift via internal/lang/swift,
+// with the symbol map generated from the released xcframework's
+// .swiftinterface (the SDK is binary-only).
+var scanSupportedPlatforms = []project.Platform{project.Android, project.Flutter, project.ReactNative, project.IOS}
 
 // languageFor returns the CallExpr walker and LiteralReader for a
 // supported platform, plus an optional extraFromTree hook for concepts
@@ -39,6 +40,8 @@ func languageFor(p project.Platform) (lang *sitter.Language, walk func(*sitter.T
 		return dart.Language(), dart.Extract, dart.LiteralReader{}, []string{".dart"}, nil, true
 	case project.ReactNative:
 		return ts.Language(), ts.Extract, ts.LiteralReader{}, []string{".ts", ".tsx", ".js", ".jsx"}, ts.ScanTags, true
+	case project.IOS:
+		return swift.Language(), swift.Extract, swift.LiteralReader{}, []string{".swift"}, nil, true
 	default:
 		return nil, nil, nil, nil, nil, false
 	}
@@ -63,7 +66,7 @@ func detectSupported(app *App, restrictTo []project.Platform) ([]project.Project
 	if len(supported) == 0 {
 		if len(infos) > 0 {
 			return nil, &CLIError{Code: ExitProjectUnsupported, Err: fmt.Errorf(
-				"detected platform(s) under %s aren't supported for scanning yet (iOS extraction isn't implemented)", app.Root)}
+				"detected platform(s) under %s aren't supported by this command", app.Root)}
 		}
 		return nil, &CLIError{Code: ExitProjectUnsupported, Err: fmt.Errorf("no supported platform detected under %s", app.Root)}
 	}

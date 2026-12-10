@@ -121,6 +121,8 @@ func integratePlatform(app *App, info project.ProjectInfo, sites []extract.CallS
 		return planIntegrateReactNative(app, sites)
 	case project.Flutter:
 		return planIntegrateFlutter(app, sites)
+	case project.IOS:
+		return planIntegrateSwift(app, sites)
 	default:
 		return nil, &CLIError{Code: ExitProjectUnsupported, Err: fmt.Errorf(
 			"integrate doesn't support %s yet (only android, react-native and flutter are implemented so far)", info.Platform)}

@@ -66,6 +66,8 @@ func doctorPlatform(app *App, info project.ProjectInfo, sites []extract.CallSite
 		return doctorReactNative(app, sites)
 	case project.Flutter:
 		return doctorFlutter(app, sites)
+	case project.IOS:
+		return doctorSwift(app, sites)
 	default:
 		return nil, &CLIError{Code: ExitProjectUnsupported, Err: fmt.Errorf(
 			"doctor doesn't support %s yet (only android, react-native and flutter are implemented so far)", info.Platform)}
