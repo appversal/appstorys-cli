@@ -422,7 +422,7 @@ In the API-token version, init performs auth and takes the token as a parameter.
 | Android | `BuildConfig.APPSTORYS_API_TOKEN` | `buildConfigField` in the app module reading `System.getenv("APPSTORYS_API_TOKEN")` or a Gradle property; the CLI proposes the field and `buildFeatures { buildConfig = true }` as a diff |
 | Flutter | `const String.fromEnvironment('APPSTORYS_API_TOKEN')` | `--dart-define=APPSTORYS_API_TOKEN=...` or `--dart-define-from-file` in their build scripts |
 | React Native | The app's existing config module if one is detected (e.g. `Config.APPSTORYS_API_TOKEN` from `react-native-config`); otherwise a placeholder constant with a `TODO` | Their existing env setup; the CLI never opens `.env` files |
-| iOS | `Bundle.main.object(forInfoDictionaryKey: "AppStorysAPIToken") as? String` | An `.xcconfig` build setting mapped to that Info.plist key; manual steps printed, since `project.pbxproj` and `Info.plist` are not edited |
+| iOS | `Bundle.main.object(forInfoDictionaryKey: "AppStorysAPIToken") as? String` | An `.xcconfig` build setting mapped to that Info.plist key; manual steps printed, since `project.pbxproj` and `Info.plist` are not edited. The SDK takes an API key (`initialize(apiKey:userID:)`); the plist key is the app's own way of holding it, not something the SDK reads |
 
 - `init.token_expr` in `.appstorys-cli.yaml` overrides the default with any expression, e.g. the app's own secrets wrapper.
 - The CLI never reads the token's value from project files, environment or build settings. It only checks whether the argument is a string literal (`hardcoded-token` rule) or an expression.

@@ -5,7 +5,7 @@ import AppStorys_iOS
 struct Appversal_demoApp: App {
     init() {
         // init: static entry point.
-        AppStorys.initialize(apiKey: *** userID: "dev")
+        AppStorys.initialize(apiKey: (Bundle.main.object(forInfoDictionaryKey: "AppStorysAPIToken") as? String) ?? "", userID: "dev")
     }
 
     var body: some Scene {

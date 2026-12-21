@@ -83,20 +83,8 @@ func keepAppTargetFiles(root string, files []string) []string {
 
 // readTargetMembership resolves the project's Xcode targets, if it has any.
 func readTargetMembership(root string) TargetMembership {
-	matches, err := globOneLevelDown(root, "project.pbxproj")
-	if err != nil {
-		return TargetMembership{}
-	}
-	// globOneLevelDown looks inside every immediate subdirectory; only keep
-	// the matches that came from a *.xcodeproj directory.
-	var pbxproj []string
-	for _, m := range matches {
-		dir := m[:len(m)-len("/project.pbxproj")]
-		if hasSuffixDotXcodeproj(dir) {
-			pbxproj = append(pbxproj, m)
-		}
-	}
-	if len(pbxproj) == 0 {
+	pbxproj, err := xcodeprojRels(root)
+	if err != nil || len(pbxproj) == 0 {
 		return TargetMembership{}
 	}
 	return ReadTargetMembership(root, pbxproj)
