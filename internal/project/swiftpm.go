@@ -10,21 +10,23 @@ import (
 	"strings"
 )
 
-// SwiftPackage is a remote Swift package an Xcode project references, with the
-// version it resolves to when the project carries a resolved pin.
+// SwiftPackage is a Swift package an Xcode project depends on — a remote
+// reference, or a product a target links — with the version it resolves to when
+// that can be read.
 type SwiftPackage struct {
-	Name    string // the package's repository name, e.g. Appstorys_iOS
+	Name    string // repository name, or the product's name for a local package
 	URL     string // repositoryURL, as written in project.pbxproj
 	Version string // the resolved pin's version, else the declared minimum
 	File    string // root-relative file the answer came from
 	Line    int
 }
 
-// SwiftPackages returns the remote Swift packages the Xcode projects one level
-// below root depend on: the references in their project.pbxproj, and — for a
-// project whose project.pbxproj cannot be read or understood — the versions its
-// workspace pinned, because Xcode records those separately and a project we
-// cannot make sense of is not a reason to report no dependency at all.
+// SwiftPackages returns the Swift packages the Xcode projects one level below
+// root depend on: the products their targets link, the remote references in
+// their project.pbxproj, and — for a project whose project.pbxproj cannot be
+// read or understood — the versions its workspace pinned, because Xcode records
+// those separately and a project we cannot make sense of is not a reason to
+// report no dependency at all.
 //
 // A project that adds the SDK through Xcode (File > Add Packages) has no
 // Package.swift at the repository root: the reference lives in
@@ -33,11 +35,15 @@ type SwiftPackage struct {
 // Reading only the SwiftPM files at the root reports "no dependency" on a
 // project that is in fact wired up.
 //
-// The reference alone is the answer: Xcode writes one only when a developer
-// adds the package, and requiring the product-dependency hop as well would add
-// a second shape to misread — which would put the missing-dependency report
-// back. A package this scanner cannot place yields an empty version rather
-// than a wrong one.
+// Two things count, because they are the two ways a package can arrive: a
+// remote reference (Xcode writes one when a developer adds the package), and a
+// product a target links (the only trace a package added as a local path
+// leaves). A reference does not need its product hop checked as well — that
+// would add a second shape to misread and put the missing-dependency report
+// back — but a product object does have to be linked by a target: Xcode can
+// leave one behind when a package is removed, and a package nothing links is
+// not a dependency. A package this scanner cannot place yields an empty version
+// rather than a wrong one.
 func SwiftPackages(root string) ([]SwiftPackage, error) {
 	rels, err := xcodeprojRels(root)
 	if err != nil {
@@ -56,7 +62,9 @@ func SwiftPackages(root string) ([]SwiftPackage, error) {
 		// its workspace pins are all we have, and reporting no dependency from
 		// an unreadable file is the failure this reader exists to avoid.
 		understood[rel] = len(objs) > 0
+		linked := linkedProducts(objs)
 		var refs []SwiftPackage
+		names := map[string]bool{}
 		for _, obj := range objs {
 			if obj.isa != "XCRemoteSwiftPackageReference" {
 				continue
@@ -76,7 +84,42 @@ func SwiftPackages(root string) ([]SwiftPackage, error) {
 			if v, file, line, ok := resolvedPin(root, rel, p.Name); ok {
 				p.Version, p.File, p.Line = v, file, line
 			}
+			names[strings.ToLower(p.Name)] = true
 			refs = append(refs, p)
+		}
+		// The products targets link. A package added as a local path leaves no
+		// repository URL and no resolved pin — this is the only evidence it is
+		// there, and without it a wired-up project reads as unwired.
+		products := map[string]string{}
+		for id, obj := range objs {
+			if obj.isa != "XCSwiftPackageProductDependency" || !linked[id] {
+				continue
+			}
+			name := obj.attrs["productName"]
+			// The repository name and the product name differ only in case
+			// ("Appstorys_iOS" from the URL, "AppStorys_iOS" as the product), so
+			// they are the same package and must not be reported twice. The same
+			// product listed by several targets keeps one spelling, chosen
+			// rather than left to map order.
+			key := strings.ToLower(name)
+			if name == "" || names[key] {
+				continue
+			}
+			if prev, ok := products[key]; !ok || name < prev {
+				products[key] = name
+			}
+		}
+		var names2 []string
+		for _, name := range products {
+			names2 = append(names2, name)
+		}
+		sort.Strings(names2)
+		for _, name := range names2 {
+			refs = append(refs, SwiftPackage{
+				Name: name,
+				File: filepath.ToSlash(rel),
+				Line: productLine(src, name),
+			})
 		}
 		// The object table is a map, so its iteration order is random. Order by
 		// version, highest first — a project that names the same package twice
@@ -190,6 +233,31 @@ func workspacePins(root, pbxprojRel string) []SwiftPackage {
 		})
 	}
 	return pkgs
+}
+
+// linkedProducts returns the ids of the products the project's targets link. A
+// product object left behind by a removed package is not a dependency: only what
+// a target lists in its packageProductDependencies counts.
+func linkedProducts(objs map[string]pbxObject) map[string]bool {
+	linked := map[string]bool{}
+	for _, obj := range objs {
+		if obj.isa != "PBXNativeTarget" {
+			continue
+		}
+		for _, id := range obj.lists["packageProductDependencies"] {
+			linked[id] = true
+		}
+	}
+	return linked
+}
+
+// productLine finds the line of a product dependency's productName, quoted or
+// not, for the "where did we see this" hint.
+func productLine(src, name string) int {
+	if line := lineOfText(src, `productName = "`+name+`"`); line != 0 {
+		return line
+	}
+	return lineOfText(src, "productName = "+name)
 }
 
 // xcodeprojRels returns the root-relative project.pbxproj of every Xcode
