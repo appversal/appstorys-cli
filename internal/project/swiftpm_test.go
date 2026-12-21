@@ -29,8 +29,8 @@ func TestSwiftPackagesReadsAnXcodeProjectReference(t *testing.T) {
 	}
 	// The project declares a 5.0.0 minimum; the pin is what Xcode resolved, so
 	// it wins.
-	if p.Version != "5.0.3" {
-		t.Errorf("Version = %q, want the resolved 5.0.3", p.Version)
+	if p.Version != "5.0.6" {
+		t.Errorf("Version = %q, want the resolved 5.0.6", p.Version)
 	}
 	want := "Appversal_demo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
 	if p.File != want {

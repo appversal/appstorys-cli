@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.iOS(.v15)],
     products: [.library(name: "SampleApp", targets: ["SampleApp"])],
     dependencies: [
-        .package(url: "https://github.com/appversal/Appstorys_iOS", from: "5.0.3"),
+        .package(url: "https://github.com/appversal/Appstorys_iOS", from: "5.0.6"),
     ],
     targets: [
         .target(

@@ -17,11 +17,11 @@ func TestIOSDependencyAddedThroughXcode(t *testing.T) {
 		t.Fatalf("detectSDKDependency() error = %v", err)
 	}
 	wantFile := "Appversal_demo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
-	if !dep.Found || dep.Version != "5.0.3" || dep.File != wantFile {
-		t.Fatalf("got %+v, want found at %s with 5.0.3", dep, wantFile)
+	if !dep.Found || dep.Version != "5.0.6" || dep.File != wantFile {
+		t.Fatalf("got %+v, want found at %s with 5.0.6", dep, wantFile)
 	}
 
-	check := dependencyCheck(project.IOS, dep, "5.0.3")
+	check := dependencyCheck(project.IOS, dep, "5.0.6")
 	if check.Status != CheckPass {
 		t.Errorf("sdk.dependency = %s (%s), want pass", check.Status, check.Reason)
 	}

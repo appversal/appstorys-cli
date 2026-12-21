@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/appversal/Appstorys_iOS.git",
       "state" : {
-        "revision" : "5f0a1ff4045d044e1a2b3c4d5e6f708192a3b4c5",
-        "version" : "5.0.3"
+        "revision" : "fcc388798107c963cc9757da74b53c3db4f17798",
+        "version" : "5.0.6"
       }
     },
     {

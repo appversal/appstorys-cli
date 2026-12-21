@@ -52,7 +52,7 @@ Only the latest SDK version per platform is supported. In that version the init 
 | 1 | Android (Kotlin, Compose + XML) | AppStorys-Android-SDK-Downgraded | JitPack `com.github.appversal:AppStorys-Android-SDK-Downgraded` | tag 5.0.2 (POM says 3.7.2, runtime 5.0.1) | Kotlin source |
 | 2 | Flutter (Dart) | FlutterSDK-3.0 | pub `appstorys_sdk_3_0` | 5.0.2 | Dart source |
 | 3 | React Native (TypeScript) | AppStorysReactNative | npm `@appstorys/appstorys-react-native` | 5.0.0 | TS source |
-| 4 | iOS (Swift, SwiftUI + UIKit) | Appstorys\_iOS | SPM product `AppStorys_iOS` | 5.0.3 | `.swiftinterface` in the released xcframework (binary-only SDK) |
+| 4 | iOS (Swift, SwiftUI + UIKit) | Appstorys\_iOS | SPM product `AppStorys_iOS` | 5.0.6 | `.swiftinterface` in the released xcframework (binary-only SDK) |
 
 ### Concept map per platform
 
