@@ -46,6 +46,32 @@ func TestIOSDependencyShapes(t *testing.T) {
 			found: true, version: "5.0.3", file: "App.xcodeproj/project.pbxproj",
 		},
 		{
+			name: "xcode project that links the SDK as a local package",
+			files: map[string]string{
+				"App.xcodeproj/project.pbxproj": pbxLocalPackageRef("AppStorys_iOS"),
+			},
+			found: true, version: "", file: "App.xcodeproj/project.pbxproj",
+		},
+		{
+			name: "xcode project with a product no target links",
+			files: map[string]string{
+				"App.xcodeproj/project.pbxproj": `// !$*UTF8*$!
+{
+	objects = {
+		T1 /* App */ = {
+			isa = PBXNativeTarget;
+			name = App;
+			packageProductDependencies = (
+			);
+			productType = "com.apple.product-type.application";
+		};
+		D1 /* AppStorys_iOS */ = { isa = XCSwiftPackageProductDependency; productName = AppStorys_iOS; };
+	};
+}
+`,
+			},
+		},
+		{
 			name: "xcode project with another package",
 			files: map[string]string{
 				"App.xcodeproj/project.pbxproj": pbxSwiftPackageRef("Kingfisher", "https://github.com/onevcat/Kingfisher.git", "8.0.0"),
@@ -141,6 +167,67 @@ func pbxSwiftPackageRef(name, url, minimumVersion string) string {
 		};
 	};
 	rootObject = P1 /* Project object */;
+}
+`
+}
+
+// A local package has no version to read — no repository URL, no resolved pin.
+// The check has to say that, not claim the dependency is missing: this is the
+// shape the dev's sample app uses (XCLocalSwiftPackageReference + a linked
+// product), and "no dependency found" was wrong for it.
+func TestIOSDependencyLocalPackageIsUnknownNotMissing(t *testing.T) {
+	root := writeFiles(t, map[string]string{
+		"App.xcodeproj/project.pbxproj": pbxLocalPackageRef("AppStorys_iOS"),
+	})
+	dep, err := detectSDKDependency(root, project.IOS)
+	if err != nil {
+		t.Fatalf("detectSDKDependency() error = %v", err)
+	}
+	if !dep.Found || dep.Version != "" {
+		t.Fatalf("got %+v, want the linked product with no version", dep)
+	}
+
+	check := dependencyCheck(project.IOS, dep, "5.0.6")
+	if check.Status != CheckUnknown {
+		t.Errorf("sdk.dependency = %s (%s), want unknown", check.Status, check.Reason)
+	}
+	if check.File == "" || check.Line == 0 {
+		t.Errorf("check points at %s:%d, want the product dependency", check.File, check.Line)
+	}
+}
+
+// pbxLocalPackageRef is a project.pbxproj whose app target links one product of
+// a package added as a local path, the way Xcode writes it.
+func pbxLocalPackageRef(product string) string {
+	return `// !$*UTF8*$!
+{
+	objects = {
+		P1 /* Project object */ = {
+			isa = PBXProject;
+			packageReferences = (
+				L1 /* XCLocalSwiftPackageReference "../iOSSDK-Downgraded-15" */,
+			);
+			targets = (
+				T1 /* App */,
+			);
+		};
+		T1 /* App */ = {
+			isa = PBXNativeTarget;
+			name = App;
+			packageProductDependencies = (
+				D1 /* ` + product + ` */,
+			);
+			productType = "com.apple.product-type.application";
+		};
+		L1 /* XCLocalSwiftPackageReference "../iOSSDK-Downgraded-15" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "../iOSSDK-Downgraded-15";
+		};
+		D1 /* ` + product + ` */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ` + product + `;
+		};
+	};
 }
 `
 }

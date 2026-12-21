@@ -17,6 +17,8 @@ func TestSwiftPackagesReadsAnXcodeProjectReference(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SwiftPackages() error = %v", err)
 	}
+	// The fixture also lists an XCSwiftPackageProductDependency for the same
+	// product; the reference covers it, so it is not reported twice.
 	if len(pkgs) != 1 {
 		t.Fatalf("SwiftPackages() = %+v, want exactly the one Appstorys_iOS reference", pkgs)
 	}
@@ -480,4 +482,92 @@ func sign(n int) int {
 		return -1
 	}
 	return 0
+}
+
+// A package added as a local path leaves no repository URL and no resolved pin,
+// so the product a target links is the only evidence it is there. Without it,
+// a wired-up project reads as having no dependency at all.
+func TestSwiftPackagesReportsALocalPackagesProduct(t *testing.T) {
+	dir := t.TempDir()
+	writePBX(t, dir, `// !$*UTF8*$!
+{
+	objects = {
+		P1 /* Project object */ = {
+			isa = PBXProject;
+			packageReferences = (
+				L1 /* XCLocalSwiftPackageReference "../iOSSDK-Downgraded-15" */,
+			);
+			targets = (
+				T1 /* App */,
+			);
+		};
+		T1 /* App */ = {
+			isa = PBXNativeTarget;
+			name = App;
+			packageProductDependencies = (
+				D1 /* AppStorys_iOS */,
+			);
+			productType = "com.apple.product-type.application";
+		};
+		L1 /* XCLocalSwiftPackageReference "../iOSSDK-Downgraded-15" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "../iOSSDK-Downgraded-15";
+		};
+		D1 /* AppStorys_iOS */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = AppStorys_iOS;
+		};
+	};
+}
+`)
+
+	pkgs, err := SwiftPackages(dir)
+	if err != nil {
+		t.Fatalf("SwiftPackages() error = %v", err)
+	}
+	if len(pkgs) != 1 || pkgs[0].Name != "AppStorys_iOS" {
+		t.Fatalf("SwiftPackages() = %+v, want the linked product", pkgs)
+	}
+	if pkgs[0].URL != "" || pkgs[0].Version != "" {
+		t.Errorf("URL = %q, Version = %q, want both empty for a local package", pkgs[0].URL, pkgs[0].Version)
+	}
+	if pkgs[0].Line == 0 {
+		t.Error("Line = 0, want the product dependency's line")
+	}
+}
+
+// The same product listed by several targets is one dependency, and a product
+// no target links is not one at all: Xcode can leave a product object behind
+// when a package is removed, and reporting that as a dependency would be a
+// false pass on a project that does not have the SDK.
+func TestSwiftPackagesDeduplicatesProductsAndIgnoresUnlinkedOnes(t *testing.T) {
+	dir := t.TempDir()
+	writePBX(t, dir, `// !$*UTF8*$!
+{
+	objects = {
+		T1 /* App */ = {
+			isa = PBXNativeTarget;
+			name = App;
+			packageProductDependencies = (
+				D1 /* AppStorys_iOS */,
+				D2 /* AppStorys_iOS */,
+				D3 /* Kingfisher */,
+			);
+			productType = "com.apple.product-type.application";
+		};
+		D1 /* AppStorys_iOS */ = { isa = XCSwiftPackageProductDependency; productName = AppStorys_iOS; };
+		D2 /* AppStorys_iOS */ = { isa = XCSwiftPackageProductDependency; productName = AppStorys_iOS; };
+		D3 /* Kingfisher */ = { isa = XCSwiftPackageProductDependency; productName = Kingfisher; };
+		D4 /* LeftBehind */ = { isa = XCSwiftPackageProductDependency; productName = LeftBehind; };
+	};
+}
+`)
+
+	pkgs, err := SwiftPackages(dir)
+	if err != nil {
+		t.Fatalf("SwiftPackages() error = %v", err)
+	}
+	if len(pkgs) != 2 || pkgs[0].Name != "AppStorys_iOS" || pkgs[1].Name != "Kingfisher" {
+		t.Fatalf("SwiftPackages() = %+v, want AppStorys_iOS then Kingfisher and nothing else", pkgs)
+	}
 }
