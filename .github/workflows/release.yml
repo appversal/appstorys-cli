@@ -34,12 +34,19 @@ jobs:
           # appversal/scoop-bucket — the default GITHUB_TOKEN above is
           # scoped to this repo only and can't push to either.
           TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        # `--entrypoint sh` so lld can be installed before goreleaser runs: the
+        # darwin targets link with LLVM's ld64.lld (see the ldflags comment in
+        # .goreleaser.yaml). The image's cctools ld64 marks __DATA_CONST
+        # SG_READ_ONLY for arm64 only, which made the darwin/amd64 release
+        # unloadable on Intel Macs (BE-246). The entrypoint is exec'd
+        # explicitly so its git/docker setup still runs.
         run: |
           docker run --rm \
+            --entrypoint sh \
             -e CGO_ENABLED=1 \
             -e GITHUB_TOKEN \
             -e TAP_GITHUB_TOKEN \
             -v "$PWD":/go/src/github.com/appversal/appstorys-cli \
             -w /go/src/github.com/appversal/appstorys-cli \
             "ghcr.io/goreleaser/goreleaser-cross:${GOLANG_CROSS_VERSION}" \
-            release --clean
+            -c 'apt-get update -qq && apt-get install -y -qq lld && exec /entrypoint.sh release --clean'
