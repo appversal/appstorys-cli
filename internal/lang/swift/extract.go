@@ -56,11 +56,13 @@ func buildCallExpr(n *sitter.Node, src []byte) (extract.CallExpr, bool) {
 			args = resolveArgs(va, src)
 		}
 	}
+	name, isType := enclosingName(n, src)
 	return extract.CallExpr{
-		Parts:     parts,
-		Args:      args,
-		Node:      n,
-		Enclosing: enclosingName(n, src),
+		Parts:           parts,
+		Args:            args,
+		Node:            n,
+		Enclosing:       name,
+		EnclosingIsType: isType,
 	}, true
 }
 
@@ -131,7 +133,11 @@ func labelName(n *sitter.Node, src []byte) string {
 	return strings.TrimSuffix(n.Utf8Text(src), ":")
 }
 
-func enclosingName(n *sitter.Node, src []byte) string {
+// enclosingName returns the nearest enclosing declaration as a display name,
+// and whether that name is a type. A bare name is ambiguous — a free function
+// and a call in a type that is in none of its functions both produce one — so
+// the caller is told which it is rather than left to guess from the name.
+func enclosingName(n *sitter.Node, src []byte) (string, bool) {
 	var funcName, typeName string
 	for cur := n.Parent(); cur != nil; cur = cur.Parent() {
 		switch cur.Kind() {
@@ -147,11 +153,11 @@ func enclosingName(n *sitter.Node, src []byte) string {
 	}
 	switch {
 	case typeName != "" && funcName != "":
-		return typeName + "." + funcName
+		return typeName + "." + funcName, false
 	case funcName != "":
-		return funcName
+		return funcName, false
 	default:
-		return typeName
+		return typeName, typeName != ""
 	}
 }
 

@@ -36,9 +36,13 @@ type CallSite struct {
 	File       string
 	Line, Col  int
 	Enclosing  string
-	Via        string // the SDK symbol actually matched, e.g. "AppStorys.trackEvents"
-	Position   string // widget position(s), comma-joined if more than one
-	Platform   project.Platform
+	// EnclosingIsType is true when Enclosing names a type rather than a
+	// function — a call in a type that sits in none of its functions, e.g. a
+	// SwiftUI `body`. A bare Enclosing is otherwise ambiguous.
+	EnclosingIsType bool
+	Via             string // the SDK symbol actually matched, e.g. "AppStorys.trackEvents"
+	Position        string // widget position(s), comma-joined if more than one
+	Platform        project.Platform
 }
 
 // CallExpr is a language-agnostic view of one call or constructor
@@ -47,10 +51,11 @@ type CallSite struct {
 // ["AppStorys", "trackEvents"] for `AppStorys.trackEvents(...)`, or
 // ["ValueKey"] for a bare `ValueKey(...)`.
 type CallExpr struct {
-	Parts     []string
-	Args      []Arg
-	Node      *sitter.Node
-	Enclosing string
+	Parts           []string
+	Args            []Arg
+	Node            *sitter.Node
+	Enclosing       string
+	EnclosingIsType bool
 }
 
 // Method returns the last segment of Parts (the function/constructor

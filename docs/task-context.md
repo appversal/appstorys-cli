@@ -168,6 +168,7 @@ type CallSite struct {
     File       string
     Line, Col  int
     Enclosing  string            // e.g. "CheckoutViewModel.submit"
+    EnclosingIsType bool         // true when Enclosing names a type, not a function
     Via        string            // SDK symbol or configured wrapper
     Position   string            // widget position, if any
     Platform   Platform

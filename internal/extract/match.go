@@ -47,11 +47,12 @@ func Match(calls []CallExpr, file string, src []byte, platform project.Platform,
 			}
 
 			site := CallSite{
-				Kind:      sym.Concept,
-				File:      file,
-				Enclosing: call.Enclosing,
-				Via:       qualified,
-				Platform:  platform,
+				Kind:            sym.Concept,
+				File:            file,
+				Enclosing:       call.Enclosing,
+				EnclosingIsType: call.EnclosingIsType,
+				Via:             qualified,
+				Platform:        platform,
 			}
 			if call.Node != nil {
 				pos := call.Node.StartPosition()

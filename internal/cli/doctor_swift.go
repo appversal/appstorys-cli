@@ -66,6 +66,14 @@ func checkInitSwift(classes []swift.ClassInfo, sites []extract.CallSite) DoctorR
 
 	site := inits[0]
 	typeName, funcName := splitEnclosing(site.Enclosing)
+	// A bare enclosing name is a type when the call sits in the type itself —
+	// a SwiftUI `body`'s `.task {}`, the placement the SDK documents — and a
+	// function otherwise. The extractor says which; before, this check assumed
+	// a function, so the documented placement failed as "not inside a type
+	// declaration".
+	if typeName == "" && site.EnclosingIsType {
+		typeName, funcName = funcName, ""
+	}
 	if typeName == "" {
 		return DoctorResult{Check: "init", Screen: "-", File: site.File, Line: site.Line,
 			Status: "fail: init is not inside a type declaration"}
