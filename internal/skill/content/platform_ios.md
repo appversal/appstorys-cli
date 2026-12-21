@@ -2,9 +2,10 @@
 
 `appstorys-cli` detects an iOS project and runs `scan`, `lint`, `validate`, `doctor`, `init`, `integrate` and `status` on it. Symbols come from the released xcframework's `.swiftinterface` (the SDK is binary-only, so there is no Swift source to read), which is why the call shapes below are exact.
 
-Two gaps to know about:
+Three gaps to know about:
 
 - **SwiftUI destinations aren't discovered.** `doctor` finds screens from `UIViewController` subclasses. `NavigationLink`, `.navigationDestination`, `TabView` and `.sheet` destinations aren't seen, so a SwiftUI app gets the init, overlay-host and lint checks but no per-screen rows. Say so rather than implying the app was fully checked.
+- **Screens are only discovered in the app target.** The CLI reads `project.pbxproj` — the sources each target compiles, or the folders an Xcode 16 project synchronises into it — and skips the Swift files that belong only to another target: an app extension, a framework, a test bundle. An app-extension view controller is not a screen of the app, and the extension cannot import the SDK, so a tracking call suggested there would not compile. `status` says how many files it skipped; a file no target claims, and one a synchronised folder's exception names, are still checked.
 - **`project.pbxproj` and `Info.plist` are never edited.** Adding the SPM package and mapping the token build setting stay manual — print the steps.
 
 ## SDK facts (SwiftUI and UIKit)

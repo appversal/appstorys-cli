@@ -1,0 +1,139 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXFileReference section */
+		F2000000000000000000001 /* Appversal_demo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Appversal_demo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F2000000000000000000002 /* AppStoryNotificationExt.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AppStoryNotificationExt.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		Y2000000000000000000001 /* Appversal_demo */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Appversal_demo;
+			sourceTree = "<group>";
+		};
+		Y2000000000000000000002 /* AppStoryNotificationExt */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = AppStoryNotificationExt;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXGroup section */
+		G2000000000000000000000 = {
+			isa = PBXGroup;
+			children = (
+				Y2000000000000000000001 /* Appversal_demo */,
+				Y2000000000000000000002 /* AppStoryNotificationExt */,
+				G2000000000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		G2000000000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F2000000000000000000001 /* Appversal_demo.app */,
+				F2000000000000000000002 /* AppStoryNotificationExt.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		T2000000000000000000001 /* Appversal_demo */ = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				S2000000000000000000001 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				Y2000000000000000000001 /* Appversal_demo */,
+			);
+			name = Appversal_demo;
+			productName = Appversal_demo;
+			productReference = F2000000000000000000001 /* Appversal_demo.app */;
+			productType = "com.apple.product-type.application";
+		};
+		T2000000000000000000002 /* AppStoryNotificationExt */ = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				S2000000000000000000002 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				Y2000000000000000000002 /* AppStoryNotificationExt */,
+			);
+			name = AppStoryNotificationExt;
+			productName = AppStoryNotificationExt;
+			productReference = F2000000000000000000002 /* AppStoryNotificationExt.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		P2000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					T2000000000000000000001 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					T2000000000000000000002 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+				};
+			};
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = G2000000000000000000000;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = G2000000000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				T2000000000000000000001 /* Appversal_demo */,
+				T2000000000000000000002 /* AppStoryNotificationExt */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		S2000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		S2000000000000000000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+	};
+	rootObject = P2000000000000000000001 /* Project object */;
+}

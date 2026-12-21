@@ -1,0 +1,141 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A1000000000000000000001 /* Appversal_demoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1000000000000000000001 /* Appversal_demoApp.swift */; };
+		A1000000000000000000002 /* HomeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1000000000000000000002 /* HomeViewController.swift */; };
+		A1000000000000000000003 /* NotificationViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1000000000000000000003 /* NotificationViewController.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		F1000000000000000000001 /* Appversal_demoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Appversal_demoApp.swift; sourceTree = "<group>"; };
+		F1000000000000000000002 /* HomeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeViewController.swift; sourceTree = "<group>"; };
+		F1000000000000000000003 /* NotificationViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationViewController.swift; sourceTree = "<group>"; };
+		F1000000000000000000004 /* AppStoryNotificationExt.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AppStoryNotificationExt.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		F1000000000000000000005 /* Appversal_demo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Appversal_demo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		G1000000000000000000000 = {
+			isa = PBXGroup;
+			children = (
+				G1000000000000000000001 /* Appversal_demo */,
+				G1000000000000000000002 /* AppStoryNotificationExt */,
+				G1000000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		G1000000000000000000001 /* Appversal_demo */ = {
+			isa = PBXGroup;
+			children = (
+				F1000000000000000000001 /* Appversal_demoApp.swift */,
+				F1000000000000000000002 /* HomeViewController.swift */,
+			);
+			path = Appversal_demo;
+			sourceTree = "<group>";
+		};
+		G1000000000000000000002 /* AppStoryNotificationExt */ = {
+			isa = PBXGroup;
+			children = (
+				F1000000000000000000003 /* NotificationViewController.swift */,
+			);
+			path = AppStoryNotificationExt;
+			sourceTree = "<group>";
+		};
+		G1000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F1000000000000000000005 /* Appversal_demo.app */,
+				F1000000000000000000004 /* AppStoryNotificationExt.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		T1000000000000000000001 /* Appversal_demo */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C1000000000000000000001 /* Build configuration list for PBXNativeTarget "Appversal_demo" */;
+			buildPhases = (
+				S1000000000000000000001 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Appversal_demo;
+			productName = Appversal_demo;
+			productReference = F1000000000000000000005 /* Appversal_demo.app */;
+			productType = "com.apple.product-type.application";
+		};
+		T1000000000000000000002 /* AppStoryNotificationExt */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C1000000000000000000002 /* Build configuration list for PBXNativeTarget "AppStoryNotificationExt" */;
+			buildPhases = (
+				S1000000000000000000002 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AppStoryNotificationExt;
+			productName = AppStoryNotificationExt;
+			productReference = F1000000000000000000004 /* AppStoryNotificationExt.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		P1000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = C1000000000000000000000 /* Build configuration list for PBXProject "Appversal_demo" */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = G1000000000000000000000;
+			productRefGroup = G1000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				T1000000000000000000001 /* Appversal_demo */,
+				T1000000000000000000002 /* AppStoryNotificationExt */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		S1000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1000000000000000000001 /* Appversal_demoApp.swift in Sources */,
+				A1000000000000000000002 /* HomeViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		S1000000000000000000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1000000000000000000003 /* NotificationViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+	};
+	rootObject = P1000000000000000000001 /* Project object */;
+}

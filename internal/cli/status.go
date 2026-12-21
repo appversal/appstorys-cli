@@ -136,7 +136,7 @@ func statusPlatform(app *App, info project.ProjectInfo) ([]StatusCheck, []extrac
 	var checks []StatusCheck
 	checks = append(checks, dependencyCheck(info.Platform, dep, sm.SDKVersion))
 	checks = append(checks, initChecks(sites, doctor, cmd)...)
-	checks = append(checks, screenChecks(info.Platform, doctor, suggestions, cmd)...)
+	checks = append(checks, screenChecks(info.Platform, doctor, suggestions, cmd, skippedNonAppFiles(app, info))...)
 	checks = append(checks, lintChecks(rules.Run(sites, sm, app.Config.Rules))...)
 	for i := range checks {
 		checks[i].Platform = platform
@@ -272,11 +272,22 @@ func siteList(sites []extract.CallSite) string {
 	return strings.Join(parts, ", ")
 }
 
+// skippedNonAppFiles counts the Swift files that screen discovery skipped
+// because they belong to another Xcode target (an app extension, a framework,
+// a test bundle). Reported so the developer can see why a file was not
+// checked; zero for platforms that do not have this notion.
+func skippedNonAppFiles(app *App, info project.ProjectInfo) int {
+	if info.Platform != project.IOS {
+		return 0
+	}
+	return project.SkippedNonAppSwiftFiles(app.Root)
+}
+
 // screenChecks turns each doctor screen row into two checks, tracking and
 // overlay host, and points each failure at the integrate suggestion that
 // fixes it when there is one. Suggestions are matched to screens by file,
 // the same granularity doctor and integrate use.
-func screenChecks(p project.Platform, doctor []DoctorResult, suggestions []suggest.Suggestion, cmd func(string) string) []StatusCheck {
+func screenChecks(p project.Platform, doctor []DoctorResult, suggestions []suggest.Suggestion, cmd func(string) string, skippedNonAppFiles int) []StatusCheck {
 	discovered := StatusCheck{ID: "screens.discovered", Title: "Screens found to check"}
 	n := 0
 	for _, r := range doctor {
@@ -284,14 +295,18 @@ func screenChecks(p project.Platform, doctor []DoctorResult, suggestions []sugge
 			n++
 		}
 	}
+	skippedNote := ""
+	if skippedNonAppFiles > 0 {
+		skippedNote = fmt.Sprintf("; %d Swift file(s) in other Xcode targets (extensions, frameworks, test bundles) weren't checked", skippedNonAppFiles)
+	}
 	if n == 0 {
 		// Zero screens must not read as "every screen passes".
 		discovered.Status = CheckUnknown
-		discovered.Reason = "no screens were discovered, so screen tracking and overlay hosts weren't checked"
+		discovered.Reason = "no screens were discovered, so screen tracking and overlay hosts weren't checked" + skippedNote
 		discovered.Manual = "check each screen by hand; doctor discovers " + screenDiscoveryScope(p)
 	} else {
 		discovered.Status = CheckPass
-		discovered.Reason = fmt.Sprintf("%d screen(s) discovered from %s; screens declared other ways aren't checked", n, screenDiscoveryScope(p))
+		discovered.Reason = fmt.Sprintf("%d screen(s) discovered from %s; screens declared other ways aren't checked", n, screenDiscoveryScope(p)) + skippedNote
 	}
 	checks := []StatusCheck{discovered}
 	for _, r := range doctor {
