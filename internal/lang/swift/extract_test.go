@@ -204,8 +204,8 @@ func TestSymbolMapMatchesInterface(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadPlatform(ios): %v", err)
 	}
-	if m.SDKVersion != "5.0.3" {
-		t.Errorf("ios sdk_version = %q, want 5.0.3", m.SDKVersion)
+	if m.SDKVersion != "5.0.6" {
+		t.Errorf("ios sdk_version = %q, want 5.0.6", m.SDKVersion)
 	}
 
 	byConcept := map[string]int{}

@@ -1,9 +1,9 @@
 platform: ios
-sdk_version: "5.0.3"
+sdk_version: "5.0.6"
 import: AppStorys_iOS
 receivers: [AppStorys]
 # Generated from the released xcframework's .swiftinterface
-# (AppStorys_iOS 5.0.3, arm64-apple-ios.swiftinterface). The SDK is
+# (AppStorys_iOS 5.0.6, arm64-apple-ios.swiftinterface). The SDK is
 # binary-only, so the interface is the only source of truth for the call
 # surface; every symbol below was read out of it.
 #
