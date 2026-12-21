@@ -25,10 +25,13 @@ jobs:
           fetch-depth: 0
 
       - name: Build snapshot
+        # Same container and same lld install as release.yml — this job is the
+        # proof that a release build produces loadable darwin binaries (BE-246).
         run: |
           docker run --rm \
+            --entrypoint sh \
             -e CGO_ENABLED=1 \
             -v "$PWD":/go/src/github.com/appversal/appstorys-cli \
             -w /go/src/github.com/appversal/appstorys-cli \
             "ghcr.io/goreleaser/goreleaser-cross:${GOLANG_CROSS_VERSION}" \
-            --clean --skip=validate --skip=publish --snapshot
+            -c 'apt-get update -qq && apt-get install -y -qq lld && exec /entrypoint.sh --clean --skip=validate --skip=publish --snapshot'

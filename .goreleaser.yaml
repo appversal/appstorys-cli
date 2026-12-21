@@ -44,7 +44,30 @@ builds:
     flags:
       - -trimpath
     ldflags:
-      - -s -w -X github.com/appversal/appstorys-cli/internal/cli.Version={{ .Version }}
+      # darwin links with LLVM's ld64.lld, not the toolchain's cctools ld64.
+      # cgo (tree-sitter) forces external linking, so the Mach-O comes from
+      # that linker rather than from Go's own linker, which sets SG_READ_ONLY
+      # on __DATA_CONST itself. cctools' ld64 sets the flag for arm64 only, so
+      # the darwin/amd64 build shipped a binary macOS dyld refuses to load
+      # ("__DATA_CONST segment missing SG_READ_ONLY flag", BE-246); ld64.lld
+      # sets it for both architectures. The release and snapshot workflows
+      # install lld in the build container.
+      - >-
+        -s -w
+        -X github.com/appversal/appstorys-cli/internal/cli.Version={{ .Version }}
+        {{- if eq .Os "darwin" }} -extldflags=-fuse-ld=lld{{ end }}
+    hooks:
+      # Prove the artifact is loadable instead of assuming it: dyld refuses a
+      # Mach-O whose __DATA_CONST segment is not marked read-only, and that
+      # property is invisible to `go build` and `go test`. A no-op on the linux
+      # and windows targets; fails the build if a darwin binary regresses.
+      # See tools/machocheck.
+      post:
+        # goreleaser may export the target's GOOS/GOARCH into the hook's
+        # environment — clear them so `go run` builds the checker for the
+        # machine running it, not for the target (a target-arch binary cannot
+        # be executed here: "exec format error"). CGO_ENABLED=0: it is pure Go.
+        - env -u GOOS -u GOARCH -u GOARM -u GOARM64 -u GOAMD64 CGO_ENABLED=0 go run ./tools/machocheck {{ .Path }}
 
 archives:
   - id: appstorys-cli
