@@ -1,0 +1,24 @@
+{
+  "originHash" : "3f2b1c0d4e5a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e",
+  "pins" : [
+    {
+      "identity" : "appstorys_ios",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/appversal/Appstorys_iOS.git",
+      "state" : {
+        "revision" : "5f0a1ff4045d044e1a2b3c4d5e6f708192a3b4c5",
+        "version" : "5.0.3"
+      }
+    },
+    {
+      "identity" : "kingfisher",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/onevcat/Kingfisher.git",
+      "state" : {
+        "revision" : "9a8b7c6d5e4f302192a3b4c5d6e7f8091a2b3c4d",
+        "version" : "8.0.0"
+      }
+    }
+  ],
+  "version" : 3
+}

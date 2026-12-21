@@ -12,8 +12,8 @@ import (
 // spec's placement: the @main App's init (SwiftUI) or the app delegate's
 // application(_:didFinishLaunchingWithOptions:).
 //
-// Only the init call is proposed. Dependency wiring (the AppStorys_iOS
-// SPM package) and token storage (an .xcconfig build setting feeding the
+// Only the init call is proposed. Dependency wiring (the AppStorys_iOS SPM
+// package) and token storage (an .xcconfig build setting feeding the
 // Info.plist key) are printed as manual steps — project.pbxproj and
 // Info.plist are never edited by the patch layer.
 func planInitSwift(app *App, sites []extract.CallSite) ([]suggest.Suggestion, error) {
@@ -77,4 +77,8 @@ func planInitSwift(app *App, sites []extract.CallSite) ([]suggest.Suggestion, er
 	}}, nil
 }
 
-const iosManualSteps = "add the AppStorys_iOS SPM package, and map an .xcconfig build setting to the AppStorysAPIToken Info.plist key (project.pbxproj and Info.plist are never edited)"
+// iosManualSteps is what the developer has to do by hand: the package, and the
+// API key. The SDK takes the key as an argument (it reads no Info.plist key of
+// its own), so the generated call reads a build-time value — the same shape
+// the other platforms use — and the developer supplies it there.
+const iosManualSteps = "add the AppStorys_iOS package in Xcode (File > Add Packages > https://github.com/appversal/Appstorys_iOS, set to Embed & Sign) and map an .xcconfig build setting to the AppStorysAPIToken Info.plist key the generated call reads; project.pbxproj and Info.plist are never edited"

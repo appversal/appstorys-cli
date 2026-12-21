@@ -1,0 +1,127 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A3000000000000000000001 /* Appversal_demoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3000000000000000000001 /* Appversal_demoApp.swift */; };
+		A3000000000000000000002 /* HomeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3000000000000000000002 /* HomeViewController.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		F3000000000000000000001 /* Appversal_demoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Appversal_demoApp.swift; sourceTree = "<group>"; };
+		F3000000000000000000002 /* HomeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeViewController.swift; sourceTree = "<group>"; };
+		F3000000000000000000003 /* Appversal_demo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Appversal_demo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		G3000000000000000000000 = {
+			isa = PBXGroup;
+			children = (
+				G3000000000000000000001 /* Appversal_demo */,
+				G3000000000000000000002 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		G3000000000000000000001 /* Appversal_demo */ = {
+			isa = PBXGroup;
+			children = (
+				F3000000000000000000001 /* Appversal_demoApp.swift */,
+				F3000000000000000000002 /* HomeViewController.swift */,
+			);
+			path = Appversal_demo;
+			sourceTree = "<group>";
+		};
+		G3000000000000000000002 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F3000000000000000000003 /* Appversal_demo.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		T3000000000000000000001 /* Appversal_demo */ = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				S3000000000000000000001 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Appversal_demo;
+			packageProductDependencies = (
+				D3000000000000000000001 /* AppStorys_iOS */,
+			);
+			productName = Appversal_demo;
+			productReference = F3000000000000000000003 /* Appversal_demo.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		P3000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = G3000000000000000000000;
+			packageReferences = (
+				R3000000000000000000001 /* XCRemoteSwiftPackageReference "Appstorys_iOS" */,
+			);
+			productRefGroup = G3000000000000000000002 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				T3000000000000000000001 /* Appversal_demo */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		S3000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A3000000000000000000001 /* Appversal_demoApp.swift in Sources */,
+				A3000000000000000000002 /* HomeViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		R3000000000000000000001 /* XCRemoteSwiftPackageReference "Appstorys_iOS" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/appversal/Appstorys_iOS.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 5.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		D3000000000000000000001 /* AppStorys_iOS */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = R3000000000000000000001 /* XCRemoteSwiftPackageReference "Appstorys_iOS" */;
+			productName = AppStorys_iOS;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = P3000000000000000000001 /* Project object */;
+}

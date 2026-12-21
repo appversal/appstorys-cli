@@ -343,6 +343,7 @@ type pbxObject struct {
 	isa   string
 	attrs map[string]string   // single values
 	lists map[string][]string // ( ... ) lists, as their leading ids
+	body  string              // the raw object body, for nested dictionaries
 }
 
 // parsePBXObjects extracts the objects dictionary of an Xcode project file.
@@ -386,7 +387,9 @@ func parsePBXObjects(src string) map[string]pbxObject {
 
 		body, next := readPBXBraces(src, i)
 		if id != "" {
-			objects[id] = parsePBXBody(body)
+			obj := parsePBXBody(body)
+			obj.body = body
+			objects[id] = obj
 		}
 		i = skipPBXSpace(src, next)
 		if i < len(src) && src[i] == ';' {

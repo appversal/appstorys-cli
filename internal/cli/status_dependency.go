@@ -185,32 +185,28 @@ const iosPackage = "Appstorys_iOS"
 // `.package(url: "...", from: "5.0.3")`.
 var iosVersionRe = regexp.MustCompile(`"([0-9][^"]*)"`)
 
-// iosSDKDependency reads Swift Package Manager's files. Package.resolved
-// pins the exact version when it exists; Package.swift declares the
-// requirement.
+// iosSDKDependency reads Swift Package Manager's files, and the Xcode project
+// files that replace them when the package is added through Xcode. A lock
+// file's resolved version is preferred over a declared requirement.
 func iosSDKDependency(root string) (sdkDependency, error) {
 	if data, err := os.ReadFile(filepath.Join(root, "Package.resolved")); err == nil {
-		var resolved struct {
-			Pins []struct {
-				Identity string `json:"identity"`
-				Location string `json:"location"`
-				State    struct {
-					Version string `json:"version"`
-				} `json:"state"`
-			} `json:"pins"`
+		if dep, ok := iosPinDependency(data, "Package.resolved"); ok {
+			return dep, nil
 		}
-		if json.Unmarshal(data, &resolved) == nil {
-			for _, p := range resolved.Pins {
-				identity := strings.ToLower(p.Identity)
-				location := strings.ToLower(p.Location)
-				if identity != "appstorys_ios" && !strings.Contains(location, "appstorys_ios") {
-					continue
-				}
-				if p.State.Version != "" {
-					return sdkDependency{Found: true, Version: p.State.Version, File: "Package.resolved", Line: lineOf(data, p.Identity)}, nil
-				}
-			}
+	}
+
+	// Added through Xcode (File > Add Packages): the package reference lives in
+	// project.pbxproj and the resolved version in the project's workspace, so a
+	// project wired up this way has no Package.swift at the root to find.
+	pkgs, err := project.SwiftPackages(root)
+	if err != nil {
+		return sdkDependency{}, fmt.Errorf("reading Xcode package references: %w", err)
+	}
+	for _, p := range pkgs {
+		if !strings.Contains(strings.ToLower(p.URL+" "+p.Name), strings.ToLower(iosPackage)) {
+			continue
 		}
+		return sdkDependency{Found: true, Version: p.Version, File: p.File, Line: p.Line}, nil
 	}
 
 	data, err := os.ReadFile(filepath.Join(root, "Package.swift"))
@@ -231,6 +227,22 @@ func iosSDKDependency(root string) (sdkDependency, error) {
 		return dep, nil
 	}
 	return sdkDependency{}, nil
+}
+
+// iosPinDependency returns the dependency a Package.resolved pins for the
+// AppStorys SDK, if it pins one at a version.
+func iosPinDependency(data []byte, file string) (sdkDependency, bool) {
+	for _, p := range project.ReadPackageResolved(data) {
+		if !strings.EqualFold(p.Identity, iosPackage) &&
+			!strings.Contains(strings.ToLower(p.Location), strings.ToLower(iosPackage)) {
+			continue
+		}
+		if p.Version == "" {
+			continue
+		}
+		return sdkDependency{Found: true, Version: p.Version, File: file, Line: p.Line}, true
+	}
+	return sdkDependency{}, false
 }
 
 func lineOf(data []byte, needle string) int {

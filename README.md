@@ -130,8 +130,8 @@ Every command takes `--root <dir>` (default: the current directory) and `--confi
 - **Insert only, and idempotent.** It adds lines; it never deletes, renames or moves existing code. Running it again after applying proposes nothing.
 - **Screen names and widget positions are never renamed.** They are campaign-targeting keys that must match the dashboard exactly. New names are derived from route or class names and shown for confirmation.
 - **When unsure, it skips.** A screen whose structure it can't safely edit is left to `doctor` to report, not guessed at.
-- **What it reads.** Source files and build files (`AndroidManifest.xml`, `build.gradle(.kts)`, `settings.gradle(.kts)`, Gradle version catalogs (`*.versions.toml`), `pubspec.yaml`, `pubspec.lock`, `package.json`, `package-lock.json`, and `project.pbxproj` for iOS target membership). Never `.env*`, keystores, `local.properties` or `Info.plist` values. Event property values and init arguments are never extracted, only property names and inferred types.
-- **Tokens.** The generated init call references a build-time value (`BuildConfig.APPSTORYS_API_TOKEN` on Android, `String.fromEnvironment('APPSTORYS_API_TOKEN')` on Flutter, an `APPSTORYS_API_TOKEN` identifier you define on React Native). The CLI never reads or writes a token.
+- **What it reads.** Source files and build files (`AndroidManifest.xml`, `build.gradle(.kts)`, `settings.gradle(.kts)`, Gradle version catalogs (`*.versions.toml`), `pubspec.yaml`, `pubspec.lock`, `package.json`, `package-lock.json`, and, for iOS, `project.pbxproj` and the project workspace's `Package.resolved` — for target membership and for the packages the project references). Never `.env*`, keystores, `local.properties` or `Info.plist` values. Event property values and init arguments are never extracted, only property names and inferred types.
+- **Tokens.** The generated init call references a build-time value (`BuildConfig.APPSTORYS_API_TOKEN` on Android, `String.fromEnvironment('APPSTORYS_API_TOKEN')` on Flutter, an `APPSTORYS_API_TOKEN` identifier you define on React Native, and the `AppStorysAPIToken` Info.plist key on iOS, where the SDK takes an API key). The CLI never reads or writes a token.
 
 ## Dashboard progress
 
@@ -170,7 +170,7 @@ rules:                # per-rule severity: error | warning | info | off
   pii-property: error
   dynamic-name: off
 init:
-  token_expr: "Secrets.appstorysToken"   # the expression the generated init call uses
+  token_expr: "Secrets.appstorysToken"   # the expression the generated init call uses (token-based platforms)
 ```
 
 `api` (`url`, `auth_url`, `client_id`) points the CLI at a different backend, and `link` is written by `appstorys-cli link` (see *Dashboard progress*).
@@ -206,7 +206,7 @@ appstorys-cli validate --root ./my-app --fail-on warning --format sarif > appsto
 - **iOS screens are discovered from UIKit view controllers.** SwiftUI destination discovery (`NavigationLink`, `.navigationDestination`, `TabView`, `.sheet`) isn't implemented yet — the same block-containment gap the Android side has for Compose `NavHost`. A SwiftUI app still gets the init, overlay-host and lint checks.
 - **iOS screens are only discovered in the app target.** Every iOS command reads the project's `project.pbxproj` — the sources each target compiles, or the folders an Xcode 16 project synchronises into it — and skips the Swift files that belong only to another target: an app extension, a framework, a test bundle. An app-extension view controller is not a screen of the app (nothing renders it for a campaign), and the extension cannot import the SDK, so a tracking call suggested there would not compile. `status` says how many files it skipped. A file no target claims, a file a synchronised folder's exception names, and a project the CLI cannot read, are all still checked.
 - **iOS has no per-screen overlay host.** There is one `.withAppStorysOverlays()` on the root view (or `attachOverlaysToKeyWindow()`), so the overlay column in `doctor` is app-wide.
-- **iOS dependency wiring and token storage are manual.** `project.pbxproj` and `Info.plist` are never edited, so the SPM package and the `AppStorysAPIToken` build setting are printed as steps after `init`.
+- **iOS dependency wiring and token storage are manual.** `project.pbxproj` and `Info.plist` are never edited, so adding the AppStorys_iOS package (Embed & Sign) and the `AppStorysAPIToken` build setting are printed as steps after `init`.
 - **`doctor` and `integrate` are heuristics.** They match a screen to its source file, and only see routes registered the common way: manifest Activities and Compose `NavHost` (Android), `MaterialApp(routes:)` and `go_router`'s `GoRoute` including nested routes (Flutter), `<X.Screen component={Y} />` and the static `createXNavigator({ screens: { X: Y } })` API (React Native). Routes registered through `onGenerateRoute`, `Navigator.push`, a render-prop `Screen` child, or a static screen given as an object instead of a plain component, aren't seen.
 - **Dependency setup is only automated on Android.** Flutter (`pubspec.yaml`, desugaring) and React Native (npm packages and peer dependencies, Babel plugin, root wrappers, `appstorys.d.ts`) are printed as manual steps after `init --apply`.
 - **Flutter `init` puts the call first in `main()`**, which can land above `WidgetsFlutterBinding.ensureInitialized()`; check the order after applying.

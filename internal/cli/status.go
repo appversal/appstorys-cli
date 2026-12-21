@@ -195,6 +195,8 @@ func dependencyHowTo(p project.Platform, v string) string {
 		return fmt.Sprintf("add `appstorys_sdk_3_0: ^%s` under dependencies in pubspec.yaml, then run `flutter pub get`", v)
 	case project.ReactNative:
 		return fmt.Sprintf("run `npm install @appstorys/appstorys-react-native@%s` (or the yarn/pnpm equivalent)", v)
+	case project.IOS:
+		return fmt.Sprintf("add the AppStorys_iOS package in Xcode (File > Add Packages > https://github.com/appversal/Appstorys_iOS), version %s, and set it to Embed & Sign", v)
 	default:
 		return fmt.Sprintf("depend on AppStorys SDK %s", v)
 	}
