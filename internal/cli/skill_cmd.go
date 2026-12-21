@@ -173,10 +173,10 @@ func skillOptions() (skill.Options, error) {
 			"StatusReport.Checks":     "The checklist, in the order to work through it",
 
 			"StatusCheck.ID":       "Stable across runs: `sdk.dependency`, `init.present`, `init.single`, `init.location`, `screens.discovered`, `screen.tracked:<screen>`, `screen.overlay:<screen>`, `lint` or `lint.<rule>[:<name>]`; from `verify` also `runtime.screen.captured:<name>` and `runtime.screen.unexpected:<name>`. A repeated ID gets `#2`, `#3`",
-			"StatusCheck.Platform": "`android`, `flutter` or `react-native`",
+			"StatusCheck.Platform": "`android`, `flutter`, `react-native` or `ios`",
 			"StatusCheck.Status":   "`pass`, `fail`, `warn`, `unknown` (the CLI couldn't tell; never treat as a pass) or `skip` (needs an earlier check to pass first)",
 			"StatusCheck.Title":    "What the check verifies",
-			"StatusCheck.Reason":   "Why it isn't `pass`; for `screens.discovered`, how many screens were found and from what",
+			"StatusCheck.Reason":   "Why it isn't `pass`; for `screens.discovered`, how many screens were found, from what, and how many files were skipped because they belong to another Xcode target",
 			"StatusCheck.File":     "Relative path of the evidence, or empty",
 			"StatusCheck.Line":     "1-based; 0 when no line applies",
 			"StatusCheck.Next":     "A command that previews the fix (it writes nothing); empty when there is none",
