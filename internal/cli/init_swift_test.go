@@ -163,6 +163,20 @@ func TestPlanInitSwiftImportsTheSDKModule(t *testing.T) {
 			want: "// MyApp.swift\n// Copyright\n\nimport AppStorys_iOS\n\n@main\n",
 		},
 		{
+			// IceCubesApp's shape: the last import sits in a platform #if. The new
+			// import goes after the last unconditional one, never inside the block.
+			name: "outside a trailing #if block",
+			src:  "import SwiftUI\nimport Timeline\n\n#if !targetEnvironment(macCatalyst)\n  import WishKit\n#endif\n\n@main\nstruct MyApp: App {\n    var body: some Scene {\n        WindowGroup { ContentView() }\n    }\n}\n",
+			want: "import SwiftUI\nimport Timeline\nimport AppStorys_iOS\n\n#if !targetEnvironment(macCatalyst)\n  import WishKit\n#endif\n",
+		},
+		{
+			// Imported only for one configuration is not imported: the call is
+			// compiled in all of them.
+			name: "imported only inside an #if",
+			src:  "#if os(iOS)\nimport AppStorys_iOS\n#endif\n\n@main\nstruct MyApp: App {\n    var body: some Scene {\n        WindowGroup { ContentView() }\n    }\n}\n",
+			want: "import AppStorys_iOS\n\n#if os(iOS)\nimport AppStorys_iOS\n#endif\n",
+		},
+		{
 			name: "already imported with an attribute",
 			src:  "import SwiftUI\n@preconcurrency import AppStorys_iOS\n\n@main\nstruct MyApp: App {\n    var body: some Scene {\n        WindowGroup { ContentView() }\n    }\n}\n",
 		},

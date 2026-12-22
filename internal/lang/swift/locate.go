@@ -231,27 +231,49 @@ func findClassNode(tree *sitter.Tree, src []byte, className string) *sitter.Node
 // at and snippet place `import module` after the file's last top-level import —
 // or, in a file with none, above its first declaration and below any header
 // comment.
+//
+// Only imports outside any #if block count, both as "already imported" and as
+// the place to insert after. tree-sitter gives #if/#elseif/#else/#endif as flat
+// sibling directives, so an import that follows `#if !targetEnvironment(...)`
+// is conditional even though it is a top-level node: inserting after it would
+// put the new import inside the block, and a configuration the condition
+// excludes would compile the init call without its module.
 func LocateImport(tree *sitter.Tree, src []byte, module string) (at int, snippet string, present bool) {
 	root := tree.RootNode()
-	var last *sitter.Node
+	var last, firstDecl *sitter.Node
+	depth := 0
 	for i := range root.ChildCount() {
 		c := root.Child(i)
-		if c.Kind() != "import_declaration" {
+		switch k := c.Kind(); {
+		case k == "directive":
+			text := strings.TrimSpace(c.Utf8Text(src))
+			switch {
+			case strings.HasPrefix(text, "#if"):
+				if depth == 0 && firstDecl == nil {
+					firstDecl = c
+				}
+				depth++
+			case strings.HasPrefix(text, "#endif") && depth > 0:
+				depth--
+			}
 			continue
+		case k == "comment" || k == "multiline_comment":
+			continue
+		case k == "import_declaration" && depth == 0:
+			if importedModule(c.Utf8Text(src)) == module {
+				return 0, "", true
+			}
+			last = c
 		}
-		if importedModule(c.Utf8Text(src)) == module {
-			return 0, "", true
+		if depth == 0 && firstDecl == nil {
+			firstDecl = c
 		}
-		last = c
 	}
 	if last != nil {
 		return int(last.EndByte()), "\nimport " + module, false
 	}
-	for i := range root.ChildCount() {
-		c := root.Child(i)
-		if k := c.Kind(); k != "comment" && k != "multiline_comment" {
-			return int(c.StartByte()), "import " + module + "\n\n", false
-		}
+	if firstDecl != nil {
+		return int(firstDecl.StartByte()), "import " + module + "\n\n", false
 	}
 	return len(src), "import " + module + "\n", false
 }
