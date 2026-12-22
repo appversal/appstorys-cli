@@ -2,6 +2,7 @@ package patch
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -98,5 +99,51 @@ func TestGitCleanNotARepo(t *testing.T) {
 	// The developer reads this: git's exit status on its own tells them nothing.
 	if !strings.Contains(err.Error(), "not a git repository") {
 		t.Errorf("GitClean() error = %q, want it to say the directory is not a git repository", err)
+	}
+}
+
+// Xcode rewrites Package.resolved and per-user state on its own; Finder writes
+// .DS_Store. A tree whose only changes are those is clean for --apply — after
+// `init --apply`, opening the project pins the new package, and refusing the
+// next `integrate --apply` for it made the developer commit a file they never
+// touched. Any other change still counts.
+func TestGitCleanIgnoresToolChurn(t *testing.T) {
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(rel, content string) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("init", "-q")
+	write("App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved", "{}")
+	write("App.swift", "let a = 1\n")
+	run("add", "-A")
+	run("commit", "-qm", "base")
+
+	write("App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved", `{"pins":[]}`)
+	write("Other.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved", "{}") // untracked, in a new folder
+	write("App.xcodeproj/project.xcworkspace/xcuserdata/me.xcuserdatad/UserInterfaceState.xcuserstate", "x")
+	write(".DS_Store", "x")
+	if clean, err := GitClean(dir); err != nil || !clean {
+		t.Fatalf("GitClean() = %v, %v; want clean: only tool churn changed", clean, err)
+	}
+
+	write("App.swift", "let a = 2\n")
+	if clean, err := GitClean(dir); err != nil || clean {
+		t.Fatalf("GitClean() = %v, %v; want dirty: a source file changed", clean, err)
 	}
 }

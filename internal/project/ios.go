@@ -83,7 +83,7 @@ func keepAppTargetFiles(root string, files []string) []string {
 
 // readTargetMembership resolves the project's Xcode targets, if it has any.
 func readTargetMembership(root string) TargetMembership {
-	pbxproj, err := xcodeprojRels(root)
+	pbxproj, err := XcodeprojRels(root)
 	if err != nil || len(pbxproj) == 0 {
 		return TargetMembership{}
 	}

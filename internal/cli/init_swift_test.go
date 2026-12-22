@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -68,8 +70,10 @@ func TestPlanInitSwiftProposesTheSDKsCall(t *testing.T) {
 			t.Errorf("snippet = %q, want no %q in it", s.Snippet, wrong)
 		}
 	}
-	if requires := strings.Join(s.Requires, " "); !strings.Contains(requires, "Embed & Sign") {
-		t.Errorf("Requires = %q, want the Xcode steps", requires)
+	// The package is now written by planInitSwiftDependency, so the note the
+	// init call carries is the token step.
+	if requires := strings.Join(s.Requires, " "); !strings.Contains(requires, "AppStorysAPIToken") {
+		t.Errorf("Requires = %q, want the token step", requires)
 	}
 }
 
@@ -106,8 +110,9 @@ struct MyApp: App {
 }
 `
 	sugs := planInitForSwift(t, writeFiles(t, files))
-	if len(sugs) != 1 {
-		t.Fatalf("planInitSwift() = %+v, want 1 suggestion", sugs)
+	// The call, and the import it needs: this file does not import the SDK.
+	if len(sugs) != 2 {
+		t.Fatalf("planInitSwift() = %+v, want 2 suggestions (the call and the import)", sugs)
 	}
 	if strings.Contains(sugs[0].Snippet, "init() {") {
 		t.Errorf("snippet = %q, want the call added to the init that is already there", sugs[0].Snippet)
@@ -134,5 +139,92 @@ struct MyApp: App {
 `
 	if sugs := planInitForSwift(t, writeFiles(t, files)); len(sugs) != 0 {
 		t.Errorf("planInitSwift() = %+v, want no suggestions", sugs)
+	}
+}
+
+// The call names AppStorys, which resolves only with the SDK's module imported.
+// Writing the call alone left an app that did not compile even with the package
+// linked ("cannot find 'AppStorys' in scope"), so init writes the import too —
+// once, after the file's own imports, and never when one is already there.
+func TestPlanInitSwiftImportsTheSDKModule(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string // the file after apply; "" means unchanged imports
+	}{
+		{
+			name: "after the last import",
+			src:  "import SwiftUI\nimport UserNotifications\n\n@main\nstruct MyApp: App {\n    var body: some Scene {\n        WindowGroup { ContentView() }\n    }\n}\n",
+			want: "import SwiftUI\nimport UserNotifications\nimport AppStorys_iOS\n\n@main\n",
+		},
+		{
+			name: "below a header comment when there is no import",
+			src:  "// MyApp.swift\n// Copyright\n\n@main\nstruct MyApp: App {\n    var body: some Scene {\n        WindowGroup { ContentView() }\n    }\n}\n",
+			want: "// MyApp.swift\n// Copyright\n\nimport AppStorys_iOS\n\n@main\n",
+		},
+		{
+			// IceCubesApp's shape: the last import sits in a platform #if. The new
+			// import goes after the last unconditional one, never inside the block.
+			name: "outside a trailing #if block",
+			src:  "import SwiftUI\nimport Timeline\n\n#if !targetEnvironment(macCatalyst)\n  import WishKit\n#endif\n\n@main\nstruct MyApp: App {\n    var body: some Scene {\n        WindowGroup { ContentView() }\n    }\n}\n",
+			want: "import SwiftUI\nimport Timeline\nimport AppStorys_iOS\n\n#if !targetEnvironment(macCatalyst)\n  import WishKit\n#endif\n",
+		},
+		{
+			// Imported only for one configuration is not imported: the call is
+			// compiled in all of them.
+			name: "imported only inside an #if",
+			src:  "#if os(iOS)\nimport AppStorys_iOS\n#endif\n\n@main\nstruct MyApp: App {\n    var body: some Scene {\n        WindowGroup { ContentView() }\n    }\n}\n",
+			want: "import AppStorys_iOS\n\n#if os(iOS)\nimport AppStorys_iOS\n#endif\n",
+		},
+		{
+			name: "already imported with an attribute",
+			src:  "import SwiftUI\n@preconcurrency import AppStorys_iOS\n\n@main\nstruct MyApp: App {\n    var body: some Scene {\n        WindowGroup { ContentView() }\n    }\n}\n",
+		},
+		{
+			name: "already imported as a submodule",
+			src:  "import SwiftUI\nimport struct AppStorys_iOS.AppStorys\n\n@main\nstruct MyApp: App {\n    var body: some Scene {\n        WindowGroup { ContentView() }\n    }\n}\n",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			files := swiftAppFixture()
+			files["Sources/T/App.swift"] = c.src
+			root := writeFiles(t, files)
+			sugs := planInitForSwift(t, root)
+			var imports int
+			for _, s := range sugs {
+				if strings.Contains(s.Snippet, "import AppStorys_iOS") {
+					imports++
+				}
+			}
+			if c.want == "" {
+				if imports != 0 || len(sugs) != 1 {
+					t.Fatalf("planInitSwift() = %+v, want only the call: the file already imports the SDK", sugs)
+				}
+				return
+			}
+			if imports != 1 || len(sugs) != 2 {
+				t.Fatalf("planInitSwift() = %+v, want the call and one import", sugs)
+			}
+			if err := applySuggestions(root, sugs); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(root, "Sources/T/App.swift"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := string(data)
+			if !strings.HasPrefix(got, c.want) {
+				t.Errorf("the written file starts\n%s\nwant it to start\n%s", got, c.want)
+			}
+			if !strings.Contains(got, "AppStorys.initialize(apiKey: ") {
+				t.Errorf("the written file has no init call:\n%s", got)
+			}
+			// A second plan has nothing left to add: the call is there, and so is
+			// the import.
+			if again := planInitForSwift(t, root); len(again) != 0 {
+				t.Errorf("a second plan = %+v, want nothing", again)
+			}
+		})
 	}
 }

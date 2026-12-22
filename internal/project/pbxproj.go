@@ -47,6 +47,15 @@ type TargetMembership struct {
 	// file under one of these directories belongs to that target.
 	AppDirs   map[string]bool
 	OtherDirs map[string]bool
+	// AppExcluded are files inside an application target's synchronised
+	// folder that an exception set takes out of that target.
+	AppExcluded map[string]bool
+
+	// root is where Keeps looks for local Swift packages.
+	root string
+	// packageDirs caches, per directory, whether it is a local Swift
+	// package's root (a nested Package.swift).
+	packageDirs map[string]bool
 }
 
 // ReadTargetMembership reads the given Xcode projects (root-relative paths to
@@ -60,6 +69,10 @@ func ReadTargetMembership(root string, pbxprojRels []string) TargetMembership {
 		OtherFiles: map[string]bool{},
 		AppDirs:    map[string]bool{},
 		OtherDirs:  map[string]bool{},
+
+		AppExcluded: map[string]bool{},
+		root:        root,
+		packageDirs: map[string]bool{},
 	}
 
 	for _, rel := range pbxprojRels {
@@ -81,12 +94,23 @@ func ReadTargetMembership(root string, pbxprojRels []string) TargetMembership {
 			continue
 		}
 
-		for _, p := range claimed {
-			// A synchronised-folder exception names a file without saying
-			// whether it is added to or removed from a target, so keeping it
-			// means an exception we misread can only over-check, never hide a
-			// screen.
-			m.AppFiles[p] = true
+		appTarget := map[string]bool{}
+		for _, t := range targets {
+			appTarget[t.ID] = isApplication(t.ProductType)
+		}
+		for _, e := range claimed {
+			// Xcode's rule for a synchronised-folder exception set: when the
+			// set's target synchronises the folder, the files it names are
+			// taken out of that target; when it does not, they are added to it.
+			app := appTarget[e.TargetID]
+			switch {
+			case e.Added && app:
+				m.AppFiles[e.Path] = true
+			case e.Added:
+				m.OtherFiles[e.Path] = true
+			case app:
+				m.AppExcluded[e.Path] = true
+			}
 		}
 		for _, t := range targets {
 			app := isApplication(t.ProductType)
@@ -111,27 +135,56 @@ func ReadTargetMembership(root string, pbxprojRels []string) TargetMembership {
 	}
 	for f := range m.AppFiles {
 		delete(m.OtherFiles, f)
+		delete(m.AppExcluded, f)
 	}
 	m.Resolved = len(m.AppFiles) > 0 || len(m.AppDirs) > 0
 	return m
 }
 
 // Keeps reports whether a root-relative Swift file should be treated as app
-// code. An unresolved project, or a file no target claims, keeps the file: the
-// filter only ever drops what a project says belongs elsewhere. An app target
-// wins over another target that also claims the file or the directory holding
-// it.
+// code. An unresolved project keeps every file. A file no target claims is kept
+// too — unless it is a local Swift package's source: a package is its own
+// module, compiled by no Xcode target directly, and it cannot see the SDK unless
+// its own manifest depends on it, so a call written there does not compile. An
+// app target wins over another target that also claims the file or the
+// directory holding it, and an exception set that takes a file out of the app
+// target's folder takes it out of the app.
 func (m TargetMembership) Keeps(rel string) bool {
 	if !m.Resolved {
 		return true
 	}
-	if m.AppFiles[rel] || underAny(m.AppDirs, rel) {
+	if m.AppFiles[rel] {
 		return true
 	}
-	if m.OtherFiles[rel] || underAny(m.OtherDirs, rel) {
+	if underAny(m.AppDirs, rel) && !m.AppExcluded[rel] {
+		return true
+	}
+	if m.OtherFiles[rel] || underAny(m.OtherDirs, rel) || m.AppExcluded[rel] {
 		return false
 	}
-	return true
+	return !m.inLocalPackage(rel)
+}
+
+// inLocalPackage reports whether rel sits under a directory, below the root,
+// that holds a Package.swift.
+func (m TargetMembership) inLocalPackage(rel string) bool {
+	if m.root == "" {
+		return false
+	}
+	for dir := path.Dir(rel); dir != "." && dir != "/" && dir != ""; dir = path.Dir(dir) {
+		isPkg, seen := m.packageDirs[dir]
+		if !seen {
+			_, err := os.Stat(filepath.Join(m.root, filepath.FromSlash(dir), "Package.swift"))
+			isPkg = err == nil
+			if m.packageDirs != nil {
+				m.packageDirs[dir] = isPkg
+			}
+		}
+		if isPkg {
+			return true
+		}
+	}
+	return false
 }
 
 // underAny reports whether rel is inside one of the directories.
@@ -148,15 +201,25 @@ func underAny(dirs map[string]bool, rel string) bool {
 // listed in its sources build phases, and the directories an Xcode 16 project
 // synchronises into it (where every file inside belongs to the target).
 type xcodeTarget struct {
+	ID          string
 	Name        string
 	ProductType string
 	Sources     []string // root-relative, slash-separated
 	SourceDirs  []string // root-relative directories, slash-separated
 }
 
+// exceptionFile is one file a synchronised-folder exception set names: Added
+// is true when the set adds it to TargetID (the target does not synchronise
+// the folder), false when it takes it out (the target does).
+type exceptionFile struct {
+	Path     string
+	TargetID string
+	Added    bool
+}
+
 // readXcodeTargets reads one project.pbxproj and returns its native targets,
-// plus the file paths a synchronised-folder exception set names.
-func readXcodeTargets(root, rel string) ([]xcodeTarget, []string, error) {
+// plus the files a synchronised-folder exception set names.
+func readXcodeTargets(root, rel string) ([]xcodeTarget, []exceptionFile, error) {
 	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil {
 		return nil, nil, err
@@ -197,11 +260,12 @@ func readXcodeTargets(root, rel string) ([]xcodeTarget, []string, error) {
 	}
 
 	var targets []xcodeTarget
-	for _, o := range objs {
+	for id, o := range objs {
 		if o.isa != "PBXNativeTarget" {
 			continue
 		}
 		t := xcodeTarget{
+			ID:          id,
 			Name:        o.attrs["name"],
 			ProductType: o.attrs["productType"],
 		}
@@ -230,26 +294,42 @@ func readXcodeTargets(root, rel string) ([]xcodeTarget, []string, error) {
 	}
 
 	// A PBXFileSystemSynchronizedBuildFileExceptionSet names individual files
-	// inside a synchronised folder. Its membershipExceptions list does not say
-	// whether those files are added to or removed from the target, so the
-	// caller keeps whatever it names.
-	exceptionDir := map[string]string{}
+	// inside a synchronised folder for one target. Xcode reads it by whether
+	// that target synchronises the folder: if it does, the files are taken out
+	// of the target; if it does not, they are added to it (how a shared folder
+	// lends one file to an extension).
+	exceptionGroup := map[string]string{}
 	for id, o := range objs {
 		if o.isa != "PBXFileSystemSynchronizedRootGroup" {
 			continue
 		}
 		for _, exceptionID := range o.lists["exceptions"] {
-			exceptionDir[exceptionID] = groupDir[id]
+			exceptionGroup[exceptionID] = id
 		}
 	}
-	var claimed []string
+	syncs := map[string]map[string]bool{} // target id -> group ids
+	for id, o := range objs {
+		if o.isa != "PBXNativeTarget" {
+			continue
+		}
+		syncs[id] = map[string]bool{}
+		for _, g := range o.lists["fileSystemSynchronizedGroups"] {
+			syncs[id][g] = true
+		}
+	}
+	var claimed []exceptionFile
 	for id, o := range objs {
 		if o.isa != "PBXFileSystemSynchronizedBuildFileExceptionSet" {
 			continue
 		}
-		dir := exceptionDir[id]
+		group := exceptionGroup[id]
+		target := o.attrs["target"]
 		for _, name := range o.lists["membershipExceptions"] {
-			claimed = append(claimed, joinRel(joinRel(projectDir, dir), name))
+			claimed = append(claimed, exceptionFile{
+				Path:     joinRel(joinRel(projectDir, groupDir[group]), name),
+				TargetID: target,
+				Added:    !syncs[target][group],
+			})
 		}
 	}
 	return targets, claimed, nil
@@ -589,4 +669,31 @@ func skipToPBX(src string, i int, c byte) int {
 		return len(src)
 	}
 	return i + j + 1
+}
+
+// PBXFilePath returns the root-relative path of a file reference in the
+// project file at rel (root-relative, slash-separated), or false when the
+// reference does not name a file on disk the CLI can place.
+func PBXFilePath(src, rel, fileRefID string) (string, bool) {
+	objs := parsePBXObjects(src)
+	o, ok := objs[fileRefID]
+	if !ok || o.isa != "PBXFileReference" {
+		return "", false
+	}
+	name := o.attrs["path"]
+	if name == "" {
+		name = o.attrs["name"]
+	}
+	if name == "" {
+		return "", false
+	}
+	projectDir := path.Dir(path.Dir(rel))
+	groupDir, parentOf := resolveGroupDirs(objs)
+	switch o.attrs["sourceTree"] {
+	case "", "<group>":
+		return joinRel(projectDir, joinRel(groupDir[parentOf[fileRefID]], name)), true
+	case "SOURCE_ROOT", "SOURCE_ROOT/":
+		return joinRel(projectDir, name), true
+	}
+	return "", false
 }

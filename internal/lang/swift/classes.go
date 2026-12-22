@@ -1,6 +1,10 @@
 package swift
 
-import sitter "github.com/tree-sitter/go-tree-sitter"
+import (
+	"strings"
+
+	sitter "github.com/tree-sitter/go-tree-sitter"
+)
 
 // ClassInfo is one class/struct/enum declaration, with just enough
 // structure for doctor's checks: which types extend the AppStorys entry
@@ -11,6 +15,17 @@ type ClassInfo struct {
 	Supertypes []string // simple names only, e.g. "App", "UIViewController"
 	File       string
 	Line       int
+	// SwiftUIScreen is true for a SwiftUI view that is a screen rather than a
+	// component: a View whose body holds a navigation container
+	// (NavigationStack, NavigationView, NavigationSplitView) — a tab or a
+	// window's root — or sets its own .navigationTitle, which only a
+	// destination the user navigates to does.
+	SwiftUIScreen bool
+}
+
+// swiftUIScreenMarkers are what makes a View's body a screen.
+var swiftUIScreenMarkers = []string{
+	"NavigationStack", "NavigationView", "NavigationSplitView", ".navigationTitle(",
 }
 
 // Classes walks tree and returns every type declaration. tree-sitter-swift
@@ -50,6 +65,20 @@ func buildClassInfo(n *sitter.Node, src []byte, file string) (ClassInfo, bool) {
 			ci.Supertypes = append(ci.Supertypes, t)
 		}
 	}
+	for _, t := range ci.Supertypes {
+		if t != "View" {
+			continue
+		}
+		if body := viewBody(n, src); body != nil {
+			text := body.Utf8Text(src)
+			for _, m := range swiftUIScreenMarkers {
+				if strings.Contains(text, m) {
+					ci.SwiftUIScreen = true
+					break
+				}
+			}
+		}
+	}
 	return ci, true
 }
 
@@ -69,4 +98,26 @@ func lastTypeName(n *sitter.Node, src []byte) string {
 	}
 	walk(n)
 	return name
+}
+
+// viewBody returns the computed_property node of a type's `body` property, or
+// nil when it has none.
+func viewBody(classNode *sitter.Node, src []byte) *sitter.Node {
+	cb := findChildKind(classNode, "class_body")
+	if cb == nil {
+		return nil
+	}
+	for _, c := range namedChildren(cb) {
+		if c.Kind() != "property_declaration" {
+			continue
+		}
+		pat := findChildKind(c, "pattern")
+		if pat == nil || strings.TrimSpace(pat.Utf8Text(src)) != "body" {
+			continue
+		}
+		if cp := findChildKind(c, "computed_property"); cp != nil {
+			return cp
+		}
+	}
+	return nil
 }

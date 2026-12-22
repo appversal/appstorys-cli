@@ -97,6 +97,12 @@ func resolveParts(n *sitter.Node, src []byte) []string {
 			return nil
 		}
 		return resolveParts(n.Child(0), src)
+	case "directive":
+		// A modifier chain can hold #if blocks (`#endif .trackAppStorysScreen("x")`),
+		// and tree-sitter makes the directive the receiver of the member that
+		// follows it. The real receiver is the view the chain started from, which
+		// a wildcard symbol (`*.trackAppStorysScreen`) matches whatever it is.
+		return []string{"#if-chain"}
 	default:
 		return nil
 	}

@@ -260,3 +260,19 @@ func TestSymbolMapMatchesInterface(t *testing.T) {
 		}
 	}
 }
+
+// A modifier after an #endif (IceCubesApp's settings screens, and what integrate
+// writes there) has the directive as its tree-sitter receiver. Dropping the call
+// made status report the screen untracked and integrate propose it again.
+func TestExtractSeesAModifierAfterEndif(t *testing.T) {
+	tree, data := parse(t, "Form {}\n    #if os(iOS)\n      .padding()\n    #endif\n    .trackAppStorysScreen(\"Haptics\")")
+	var found bool
+	for _, c := range Extract(tree, data) {
+		if c.Method() == "trackAppStorysScreen" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the trackAppStorysScreen call after #endif was dropped")
+	}
+}

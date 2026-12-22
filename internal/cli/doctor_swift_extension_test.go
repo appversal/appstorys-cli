@@ -95,7 +95,7 @@ func TestStatusReportsSkippedOtherTargetFiles(t *testing.T) {
 			r, err := runStatusJSON(t, root)
 			wantExit(t, err, ExitFindings)
 			discovered := wantStatus(t, r, "screens.discovered", CheckPass)
-			if !strings.Contains(discovered.Reason, "1 Swift file(s) in other Xcode targets") {
+			if !strings.Contains(discovered.Reason, "1 Swift file(s) outside the app target") {
 				t.Errorf("screens.discovered reason = %q, want it to name the skipped file", discovered.Reason)
 			}
 		})
