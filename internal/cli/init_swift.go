@@ -12,10 +12,10 @@ import (
 // spec's placement: the @main App's init (SwiftUI) or the app delegate's
 // application(_:didFinishLaunchingWithOptions:).
 //
-// Only the init call is proposed. Dependency wiring (the AppStorys_iOS SPM
-// package) and token storage (an .xcconfig build setting feeding the
-// Info.plist key) are printed as manual steps — project.pbxproj and
-// Info.plist are never edited by the patch layer.
+// The init call is proposed here; the SDK package is proposed by
+// planInitSwiftDependency, which writes it into project.pbxproj. Token storage
+// (an .xcconfig build setting feeding the Info.plist key) stays manual:
+// Info.plist is never edited by the patch layer.
 func planInitSwift(app *App, sites []extract.CallSite) ([]suggest.Suggestion, error) {
 	for _, s := range sites {
 		if s.Kind == "init" {
@@ -81,4 +81,19 @@ func planInitSwift(app *App, sites []extract.CallSite) ([]suggest.Suggestion, er
 // API key. The SDK takes the key as an argument (it reads no Info.plist key of
 // its own), so the generated call reads a build-time value — the same shape
 // the other platforms use — and the developer supplies it there.
-const iosManualSteps = "add the AppStorys_iOS package in Xcode (File > Add Packages > https://github.com/appversal/Appstorys_iOS, set to Embed & Sign) and map an .xcconfig build setting to the AppStorysAPIToken Info.plist key the generated call reads; project.pbxproj and Info.plist are never edited"
+const iosManualSteps = "map an .xcconfig build setting (or the AppStorysAPIToken Info.plist key directly) to the key the generated call reads — the CLI never chooses, reads or stores it, and never edits Info.plist"
+
+// iosSPMManualSteps is for a project with no Xcode project file: the package
+// wiring writes project.pbxproj, so a bare Package.swift manifest keeps the step
+// by hand.
+const iosSPMManualSteps = "add the AppStorys_iOS package to Package.swift (`.package(url: \"%s\", from: \"%s\")` plus the product in the target's dependencies) — this CLI only writes project.pbxproj"
+
+// iosXcodeManualSteps is for an Xcode project the CLI cannot wire. The init call
+// it writes would not compile without the package, so the step has to be printed,
+// saying what stopped the CLI.
+const iosXcodeManualSteps = "add the AppStorys_iOS package in Xcode (File > Add Packages > %s, set to Embed & Sign) — %s"
+
+// iosOtherTargetsSteps is for a project with more than one application target.
+// The CLI links the package into one; a target it did not link will not build if
+// it compiles the file holding the init call.
+const iosOtherTargetsSteps = "%d application target(s) were not linked — link the AppStorys_iOS package there too if they compile the file with the init call"

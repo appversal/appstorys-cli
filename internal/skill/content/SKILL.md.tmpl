@@ -18,7 +18,7 @@ Read the reference for the project's platform before changing anything: `referen
 - Never run `appstorys-cli link` or `appstorys-cli unlink`; they log the developer in and out.
 - Never run `events register`, and never try to simulate a terminal, pipe input or otherwise get around a refusal. Registration is the developer's action alone.
 - Never read `.env*`, `local.properties`, keystores, signing configs, `google-services.json`, `GoogleService-Info.plist` or `Info.plist` values. Never write a real API token into source, and never ask the developer to paste one into the chat. Generated init calls reference a build-time value; the developer supplies it.
-- Never edit `project.pbxproj`. Print the manual Xcode steps instead.
+- Never edit `Info.plist`. `init` writes the SDK package into `project.pbxproj` itself; whatever it cannot wire — a bare `Package.swift` manifest, a project file it cannot read, a project with no application target, a local package it cannot identify, an application target it did not link — is printed as a step to relay.
 - Never rename an existing screen name or widget position. They are campaign-targeting keys that must match the dashboard exactly, and a wrong one fails silently: campaigns just stop rendering.
 - Show the diff and get the developer's confirmation before every `--apply`, and confirm proposed screen names first.
 - If the git tree has uncommitted changes, `--apply` refuses (exit 5). Ask the developer to commit or stash. Do not commit, stash, reset or clean on their behalf.
@@ -52,7 +52,7 @@ After every applied change, re-run `appstorys-cli status --format json` before t
 
 Specifics:
 
-1. **Init.** `appstorys-cli init` shows the diff and prints "Still needed manually" lines — dependency and build wiring the CLI does not do for that platform; `--apply` writes the call (and repeats them). Relay them. If an init call exists in the wrong place (`init.location`), the CLI will not move it; explain the reason and propose the edit instead.
+1. **Init.** `appstorys-cli init` shows the diff and prints "Still needed manually" lines — the API key wiring, and any dependency or build wiring the CLI could not do for that platform; `--apply` writes the call (and repeats them). Relay them. If an init call exists in the wrong place (`init.location`), the CLI will not move it; explain the reason and propose the edit instead.
 2. **Screens.** For a `screen` suggestion, `appstorys-cli integrate --format json` shows "confirm screen name" in `Requires`, and the proposed name is in the diff. Ask the developer to confirm or change it before applying. If they choose another name, apply, then edit the literal by hand. A paired edit (for example an opening and closing JSX tag) shares one ID and is always applied together.
 3. **Inline placements** (stories, widgets, and so on) are product decisions and are not on the checklist. Insert one only where the developer names the exact location: `appstorys-cli integrate placement --kind widget --position <position> --at <file:line>` shows the diff, and adding `--apply` writes it. It inserts before the given line, so check the result compiles in that spot.
 4. **Events.** The CLI does not generate event call sites in this version. If the developer wants events tracked, ask which flows matter and what the events should be called, then add the calls by hand where they say, using the event symbol in the platform reference. Use literal names, avoid reserved names, avoid personal-data property keys, and then run `appstorys-cli status` again.

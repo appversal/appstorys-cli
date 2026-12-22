@@ -68,8 +68,10 @@ func TestPlanInitSwiftProposesTheSDKsCall(t *testing.T) {
 			t.Errorf("snippet = %q, want no %q in it", s.Snippet, wrong)
 		}
 	}
-	if requires := strings.Join(s.Requires, " "); !strings.Contains(requires, "Embed & Sign") {
-		t.Errorf("Requires = %q, want the Xcode steps", requires)
+	// The package is now written by planInitSwiftDependency, so the note the
+	// init call carries is the token step.
+	if requires := strings.Join(s.Requires, " "); !strings.Contains(requires, "AppStorysAPIToken") {
+		t.Errorf("Requires = %q, want the token step", requires)
 	}
 }
 

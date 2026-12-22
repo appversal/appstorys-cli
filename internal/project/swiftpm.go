@@ -45,7 +45,7 @@ type SwiftPackage struct {
 // not a dependency. A package this scanner cannot place yields an empty version
 // rather than a wrong one.
 func SwiftPackages(root string) ([]SwiftPackage, error) {
-	rels, err := xcodeprojRels(root)
+	rels, err := XcodeprojRels(root)
 	if err != nil {
 		return nil, err
 	}
@@ -260,11 +260,11 @@ func productLine(src, name string) int {
 	return lineOfText(src, "productName = "+name)
 }
 
-// xcodeprojRels returns the root-relative project.pbxproj of every Xcode
+// XcodeprojRels returns the root-relative project.pbxproj of every Xcode
 // project one level below root. globOneLevelDown looks inside each immediate
 // subdirectory, so only the matches that came from a *.xcodeproj directory
 // count.
-func xcodeprojRels(root string) ([]string, error) {
+func XcodeprojRels(root string) ([]string, error) {
 	matches, err := globOneLevelDown(root, "project.pbxproj")
 	if err != nil {
 		return nil, err

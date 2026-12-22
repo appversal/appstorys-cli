@@ -81,18 +81,40 @@ func newInitCmd() *cobra.Command {
 					if err != nil {
 						return err
 					}
-					if len(s) > 0 {
-						manualNotes = append(manualNotes, "iOS: "+iosManualSteps+".")
+					deps, err := planInitSwiftDependency(app)
+					if err != nil {
+						return err
 					}
 					suggestions = append(suggestions, s...)
+					suggestions = append(suggestions, deps.Suggestions...)
+					if len(s) > 0 || len(deps.Suggestions) > 0 || deps.Manual {
+						note := iosManualSteps
+						if deps.Manual {
+							if deps.XcodeProject {
+								note += "; " + fmt.Sprintf(iosXcodeManualSteps, appStorysPackageURL, deps.ManualWhy)
+							} else {
+								note += "; " + fmt.Sprintf(iosSPMManualSteps, appStorysPackageURL, deps.Version)
+							}
+						}
+						if deps.OtherAppTargets > 0 {
+							note += "; " + fmt.Sprintf(iosOtherTargetsSteps, deps.OtherAppTargets)
+						}
+						manualNotes = append(manualNotes, "iOS: "+note+".")
+					}
 				default:
 					return &CLIError{Code: ExitProjectUnsupported, Err: fmt.Errorf(
-						"init doesn't support %s yet (only android, react-native and flutter are implemented so far)", info.Platform)}
+						"init doesn't support %s yet (android, react-native, flutter and ios are implemented so far)", info.Platform)}
 				}
 			}
 
 			if len(suggestions) == 0 {
 				fmt.Fprintln(app.Out, "An AppStorys init call already exists; nothing to add. Run `doctor` to check it's in the right place.")
+				// The CLI may still have work it cannot do for the developer, and
+				// saying nothing would leave them with a project that does not
+				// build.
+				for _, note := range manualNotes {
+					fmt.Fprintln(app.Out, "Still needed manually —", note)
+				}
 				return nil
 			}
 
