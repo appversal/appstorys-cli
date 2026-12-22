@@ -1225,3 +1225,90 @@ let package = Package(
 		t.Errorf("plan = %+v, want nothing: the local package is there and linked", plan)
 	}
 }
+
+// Appversal_demo's shape: Xcode writes a local package's product with no
+// `package` pointer and resolves it by name against the project's local
+// references. With the checkout missing, the app cannot resolve the package —
+// it must be a named step, even though an init call already exists.
+func TestPlanInitSwiftDependencyNamesAMissingLocalPackageForAPointerlessProduct(t *testing.T) {
+	local := `		L1 /* XCLocalSwiftPackageReference "../iOSSDK-Downgraded-15" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "../iOSSDK-Downgraded-15";
+		};
+`
+	pbx := strings.Replace(demoPBX(local+linkedProduct("X"), `L1 /* XCLocalSwiftPackageReference "../iOSSDK-Downgraded-15" */`),
+		"\t\t\tpackage = X;\n", "", 1)
+	tmp := writeFiles(t, map[string]string{
+		"app/Demo.xcodeproj/project.pbxproj": pbx,
+		"app/Demo/App.swift": `import SwiftUI
+import AppStorys_iOS
+
+@main
+struct DemoApp: App {
+    init() {
+        AppStorys.initialize(apiKey: "k", userID: "")
+    }
+    var body: some Scene {
+        WindowGroup { ContentView() }
+    }
+}
+`,
+	})
+	root := filepath.Join(tmp, "app")
+	assertDeclines(t, root, "Demo.xcodeproj/project.pbxproj",
+		"the local package at ../iOSSDK-Downgraded-15, which does not exist")
+
+	// With the checkout there, it is linked and nothing is asked.
+	if err := os.MkdirAll(filepath.Join(tmp, "iOSSDK-Downgraded-15"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "iOSSDK-Downgraded-15", "Package.swift"), []byte(`let package = Package(
+    name: "Appstorys_iOS",
+    products: [.library(name: "AppStorys_iOS", targets: ["AppStorys_iOS"])]
+)
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planInitSwiftDependency(testApp(t, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Suggestions) != 0 || plan.Manual {
+		t.Errorf("plan = %+v, want nothing: the local package is there", plan)
+	}
+}
+
+// status and init must agree. A package that is referenced but not linked (the
+// xcodeproj-spm fixture: product listed, no build file) does not resolve the
+// import, so sdk.dependency fails and points at init — it used to pass on
+// "found". A local SDK package that is not on disk fails with the reason,
+// instead of reading as an unknown version.
+func TestStatusFailsAnSDKPackageTheAppCannotUse(t *testing.T) {
+	t.Run("referenced, not linked", func(t *testing.T) {
+		root := filepath.Join(t.TempDir(), "app")
+		copyDir(t, "../../testdata/fixtures/ios/xcodeproj-spm", root)
+		r, _ := runStatusJSON(t, root)
+		c := wantStatus(t, r, "sdk.dependency", CheckFail)
+		if !strings.Contains(c.Reason, "no application target links it") || !strings.Contains(c.Next, "init") {
+			t.Errorf("sdk.dependency = %+v, want the link reason and init as the next step", c)
+		}
+	})
+	t.Run("local package missing", func(t *testing.T) {
+		local := `		L1 /* XCLocalSwiftPackageReference "../iOSSDK-Downgraded-15" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "../iOSSDK-Downgraded-15";
+		};
+`
+		pbx := strings.Replace(demoPBX(local+linkedProduct("X"), `L1 /* XCLocalSwiftPackageReference "../iOSSDK-Downgraded-15" */`),
+			"\t\t\tpackage = X;\n", "", 1)
+		tmp := writeFiles(t, map[string]string{
+			"app/Demo.xcodeproj/project.pbxproj": pbx,
+			"app/Demo/App.swift":                 demoAppSwift,
+		})
+		r, _ := runStatusJSON(t, filepath.Join(tmp, "app"))
+		c := wantStatus(t, r, "sdk.dependency", CheckFail)
+		if !strings.Contains(c.Reason, "which does not exist") {
+			t.Errorf("sdk.dependency reason = %q, want the missing local package named", c.Reason)
+		}
+	})
+}

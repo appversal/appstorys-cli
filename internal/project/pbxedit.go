@@ -2,6 +2,7 @@ package project
 
 import (
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -608,4 +609,60 @@ func PBXPackageNames(src string) []string {
 		}
 	}
 	return out
+}
+
+// PBXTargetBuildConfigs returns the ids of a target's build configurations
+// (Debug, Release, ...), in the order its configuration list names them.
+func PBXTargetBuildConfigs(src, targetID string) []string {
+	listID, ok := PBXObjectAttr(src, targetID, "buildConfigurationList")
+	if !ok {
+		return nil
+	}
+	ids, _ := PBXListIDs(src, listID, "buildConfigurations")
+	return ids
+}
+
+// PBXDictInsertAt is where a new `key = value;` goes inside the nested
+// dictionary objectID holds under dictKey (a build configuration's
+// buildSettings): just after its opening brace.
+func PBXDictInsertAt(src, objectID, dictKey string) (int, bool) {
+	bodyStart, _, ok := pbxObjectSpan(src, objectID)
+	if !ok {
+		return 0, false
+	}
+	e, ok := pbxEntryIn(src, objectID, dictKey)
+	if !ok || src[bodyStart+e.valStart] != '{' {
+		return 0, false
+	}
+	return bodyStart + e.valStart + 1, true
+}
+
+// PBXBuildSetting returns one build setting of a build configuration as
+// written, unquoted, e.g. GENERATE_INFOPLIST_FILE -> YES.
+func PBXBuildSetting(src, configID, name string) (string, bool) {
+	bodyStart, _, ok := pbxObjectSpan(src, configID)
+	if !ok {
+		return "", false
+	}
+	e, ok := pbxEntryIn(src, configID, "buildSettings")
+	if !ok {
+		return "", false
+	}
+	dict := src[bodyStart+e.valStart : bodyStart+e.valEnd]
+	re := regexp.MustCompile(`(?m)^\s*"?` + regexp.QuoteMeta(name) + `"?\s*=\s*(.*?);\s*$`)
+	m := re.FindStringSubmatch(dict)
+	if m == nil {
+		return "", false
+	}
+	return strings.Trim(strings.TrimSpace(m[1]), `"`), true
+}
+
+// PBXMainGroupID returns the project's main group, where a file the CLI adds is
+// listed so it shows in Xcode's navigator.
+func PBXMainGroupID(src string) (string, bool) {
+	projectID, ok := PBXProjectObjectID(src)
+	if !ok {
+		return "", false
+	}
+	return PBXObjectAttr(src, projectID, "mainGroup")
 }

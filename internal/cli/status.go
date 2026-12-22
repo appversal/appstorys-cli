@@ -134,7 +134,13 @@ func statusPlatform(app *App, info project.ProjectInfo) ([]StatusCheck, []extrac
 
 	cmd := cliCommand(app.Root)
 	var checks []StatusCheck
-	checks = append(checks, dependencyCheck(info.Platform, dep, sm.SDKVersion))
+	depCheck := dependencyCheck(info.Platform, dep, sm.SDKVersion)
+	if info.Platform == project.IOS && dep.Found {
+		if err := iosLinkCheck(app, &depCheck, cmd); err != nil {
+			return nil, nil, err
+		}
+	}
+	checks = append(checks, depCheck)
 	checks = append(checks, initChecks(sites, doctor, cmd)...)
 	checks = append(checks, screenChecks(info.Platform, doctor, suggestions, cmd, skippedNonAppFiles(app, info))...)
 	checks = append(checks, lintChecks(rules.Run(sites, sm, app.Config.Rules))...)
@@ -185,6 +191,34 @@ func dependencyCheck(p project.Platform, dep sdkDependency, supported string) St
 		c.Manual = dependencyHowTo(p, supported)
 	}
 	return c
+}
+
+// iosLinkCheck asks the same planner `init` uses whether the package the
+// project references is actually linked into the app and resolvable. Finding a
+// reference is not enough: a product with no build file links nothing, and a
+// local package whose folder is missing cannot be resolved — Xcode fails before
+// compiling, while a version-only check would report the dependency as found.
+func iosLinkCheck(app *App, c *StatusCheck, cmd func(string) string) error {
+	plan, err := planInitSwiftDependency(app)
+	if err != nil {
+		return err
+	}
+	if !plan.XcodeProject {
+		return nil
+	}
+	switch {
+	case plan.Manual:
+		c.Status = CheckFail
+		c.Reason = "the SDK package is referenced but the app cannot use it: " + plan.ManualWhy
+		c.Next = ""
+		c.Manual = "fix the package in Xcode as the reason says, then re-run status"
+	case len(plan.Suggestions) > 0:
+		c.Status = CheckFail
+		c.Reason = "the SDK package is referenced but no application target links it (no build file in its frameworks phase), so the import does not resolve"
+		c.Next = cmd("init")
+		c.Manual = ""
+	}
+	return nil
 }
 
 func dependencyHowTo(p project.Platform, v string) string {
@@ -299,7 +333,7 @@ func screenChecks(p project.Platform, doctor []DoctorResult, suggestions []sugge
 	}
 	skippedNote := ""
 	if skippedNonAppFiles > 0 {
-		skippedNote = fmt.Sprintf("; %d Swift file(s) in other Xcode targets (extensions, frameworks, test bundles) weren't checked", skippedNonAppFiles)
+		skippedNote = fmt.Sprintf("; %d Swift file(s) outside the app target (extensions, frameworks, test bundles, local Swift packages) weren't checked — calls written there would not compile", skippedNonAppFiles)
 	}
 	if n == 0 {
 		// Zero screens must not read as "every screen passes".
@@ -373,7 +407,7 @@ func screenDiscoveryScope(p project.Platform) string {
 	case project.ReactNative:
 		return "React Navigation screens (JSX and static API)"
 	case project.IOS:
-		return "UIViewController subclasses (SwiftUI destinations aren't discovered yet)"
+		return "UIViewController subclasses and SwiftUI views that hold a NavigationStack or set .navigationTitle"
 	default:
 		return "no screens on this platform yet"
 	}

@@ -25,13 +25,11 @@ var containerControllers = map[string]bool{
 
 // doctorSwift runs the spec's F6 checks for iOS.
 //
-// Screen discovery covers the spec's UIKit row: every UIViewController
-// subclass that isn't a container controller. SwiftUI destination
-// discovery (WindowGroup root, NavigationLink, .navigationDestination,
-// TabView children, .sheet/.fullScreenCover) needs the same
-// block-containment analysis the Android side defers for Compose
-// NavHost, so it isn't implemented — a SwiftUI app still gets the init
-// and overlay-host checks, and its tracked screens show up in `scan`.
+// Screen discovery covers the spec's UIKit row — every UIViewController
+// subclass that isn't a container controller — and SwiftUI screens: a View
+// whose body holds a navigation container (a tab or window root) or sets its
+// own .navigationTitle (a destination). Destinations that do neither
+// (a sheet with no title, a NavigationLink to a bare view) are not seen.
 //
 // Tracking and overlay-host correlation is at file granularity, the same
 // heuristic the Android side uses.
@@ -100,8 +98,9 @@ func checkInitSwift(classes []swift.ClassInfo, sites []extract.CallSite) DoctorR
 		Status: fmt.Sprintf("fail: init is in %s, which is neither the @main App nor the app delegate", typeName)}
 }
 
-// checkScreensSwift reports one row per UIKit screen: a UIViewController
-// subclass that isn't a container controller.
+// checkScreensSwift reports one row per screen: a UIViewController subclass
+// that isn't a container controller, or a SwiftUI view that is a screen (its
+// body holds a navigation container or sets its own .navigationTitle).
 //
 // Unlike Android, iOS has no per-screen overlay host — the spec wants one
 // .withAppStorysOverlays() on the root view — so the overlay column
@@ -110,7 +109,7 @@ func checkInitSwift(classes []swift.ClassInfo, sites []extract.CallSite) DoctorR
 func checkScreensSwift(classes []swift.ClassInfo, sites []extract.CallSite, overlayAppWide bool) []DoctorResult {
 	var results []DoctorResult
 	for _, c := range classes {
-		if !isViewController(c, classes) {
+		if !isViewController(c, classes) && !c.SwiftUIScreen {
 			continue
 		}
 		var tracked *extract.CallSite

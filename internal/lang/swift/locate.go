@@ -306,3 +306,117 @@ func importedModule(decl string) string {
 	module, _, _ := strings.Cut(fields[i], ".")
 	return module
 }
+
+// LocateViewBodyEnd returns the byte offset just after the view expression a
+// SwiftUI type's body returns, so a view modifier can be appended to it.
+//
+// The body may declare local values first (`@Bindable var x = x`), and its
+// modifier chain may hold #if blocks (`#if !os(visionOS) .background(...)
+// #endif`), which tree-sitter splits into several statements: those still make
+// one view, and the modifier goes after the last piece — after an #endif is
+// valid Swift. It declines (found false) when the body is anything else —
+// several views, an if/switch at the top — because a modifier appended there
+// would attach to the wrong thing or not compile.
+func LocateViewBodyEnd(tree *sitter.Tree, src []byte, typeName string) (int, bool) {
+	classNode := findClassNode(tree, src, typeName)
+	if classNode == nil {
+		return 0, false
+	}
+	body := viewBody(classNode, src)
+	if body == nil {
+		return 0, false
+	}
+	stmts := findChildKind(body, "statements")
+	if stmts == nil {
+		return 0, false
+	}
+	parts := namedChildren(stmts)
+	// Local declarations before the view.
+	for len(parts) > 0 && parts[0].Kind() == "property_declaration" {
+		parts = parts[1:]
+	}
+	if len(parts) == 0 {
+		return 0, false
+	}
+	switch parts[0].Kind() {
+	case "call_expression", "navigation_expression", "simple_identifier":
+	default:
+		return 0, false
+	}
+	// Everything after the head has to continue its chain.
+	for _, p := range parts[1:] {
+		text := strings.TrimSpace(p.Utf8Text(src))
+		continues := strings.HasPrefix(text, "#if") || strings.HasPrefix(text, "#else") ||
+			strings.HasPrefix(text, "#endif") || strings.HasPrefix(text, ".")
+		if !continues {
+			return 0, false
+		}
+		switch p.Kind() {
+		case "call_expression", "navigation_expression", "directive":
+		default:
+			return 0, false
+		}
+	}
+	return int(parts[len(parts)-1].EndByte()), true
+}
+
+// IndentUnit returns the file's indentation step: a tab when its lines are
+// indented with tabs, otherwise two or four spaces, whichever the file uses.
+// Code the CLI inserts follows it, so a reviewed diff needs no reformatting.
+func IndentUnit(src []byte) string {
+	tabs, two, four := 0, 0, 0
+	for _, line := range strings.Split(string(src), "\n") {
+		trimmed := strings.TrimLeft(line, " \t")
+		if trimmed == "" || strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "*") {
+			continue
+		}
+		lead := line[:len(line)-len(trimmed)]
+		switch {
+		case lead == "":
+		case strings.HasPrefix(lead, "\t"):
+			tabs++
+		case len(lead)%4 == 0:
+			four++
+		case len(lead)%2 == 0:
+			two++
+		}
+	}
+	switch {
+	case tabs > two+four:
+		return "\t"
+	case two > 0:
+		return "  "
+	default:
+		return "    "
+	}
+}
+
+// LineIndent returns the leading whitespace of the line holding offset.
+func LineIndent(src []byte, offset int) string {
+	if offset > len(src) {
+		offset = len(src)
+	}
+	start := strings.LastIndexByte(string(src[:offset]), '\n') + 1
+	end := start
+	for end < len(src) && (src[end] == ' ' || src[end] == '\t') {
+		end++
+	}
+	return string(src[start:end])
+}
+
+// ModifierIndent is the indentation for a view modifier appended at offset,
+// the end of a view expression: the same as the expression's last line when
+// that line is already a modifier (`.padding()`), one step deeper than it
+// otherwise.
+func ModifierIndent(src []byte, offset int) string {
+	if offset > len(src) {
+		offset = len(src)
+	}
+	start := strings.LastIndexByte(string(src[:offset]), '\n') + 1
+	line := strings.TrimLeft(string(src[start:offset]), " \t")
+	indent := LineIndent(src, offset)
+	if strings.HasPrefix(line, ".") || strings.HasPrefix(line, "#endif") {
+		return indent
+	}
+	return indent + IndentUnit(src)
+}

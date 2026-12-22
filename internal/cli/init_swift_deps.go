@@ -176,6 +176,20 @@ func appTargetsLinking(root, rel, src string, appTargets []string) (linked []str
 				}
 				continue
 			}
+			if p.Package == "" {
+				// Xcode writes a local package's product with no `package`
+				// pointer and resolves it by name against the project's local
+				// package references. It links only if one of them is there and
+				// provides the product.
+				if why := pointerlessProductProblem(root, rel, src); why != "" {
+					if broken == "" {
+						broken = fmt.Sprintf(
+							"%s: the app target uses the %s product from %s — restore that checkout or replace it with %s in Xcode (Package Dependencies)",
+							rel, appStorysProductName, why, appStorysPackageURL)
+					}
+					continue
+				}
+			}
 			if p.Local {
 				if state, why := localPackage(root, rel, p.LocalPath); state != localIsSDK {
 					if broken == "" {
@@ -195,6 +209,30 @@ func appTargetsLinking(root, rel, src string, appTargets []string) (linked []str
 		}
 	}
 	return linked, broken
+}
+
+// pointerlessProductProblem says why a product with no `package` pointer cannot
+// resolve, or "" when it can (or the CLI cannot tell). Such a product is
+// resolved by name against the project's local package references, so it
+// resolves when one of them provides the SDK. A project with no local
+// reference at all — an older Xcode that added the package folder as a file
+// reference — is not judged: there is nothing the CLI can read.
+func pointerlessProductProblem(root, rel, src string) string {
+	locals := project.PBXLocalReferences(src)
+	if len(locals) == 0 {
+		return ""
+	}
+	first := ""
+	for _, l := range locals {
+		state, why := localPackage(root, rel, l.Path)
+		if state == localIsSDK {
+			return ""
+		}
+		if first == "" {
+			first = why
+		}
+	}
+	return first
 }
 
 // localPackageState is what reading a local package reference found.

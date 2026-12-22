@@ -339,3 +339,121 @@ func writePBX(t *testing.T, dir, content string) {
 		t.Fatal(err)
 	}
 }
+
+// IceCubesApp's shape: the extension's folder is synchronised into no target,
+// and an exception set for the extension target names one file in it. Xcode
+// reads that as "add this file to the extension", so it is extension code — a
+// tracking call written there does not compile ("cannot find
+// 'trackAppStorysScreen' in scope" in the share extension).
+func TestReadTargetMembershipAnExceptionCanAddAFileToAnExtension(t *testing.T) {
+	dir := t.TempDir()
+	writePBX(t, dir, `// !$*UTF8*$!
+{
+	objectVersion = 77;
+	objects = {
+		X1 /* Exceptions for "Share" folder in "Share" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				ShareViewController.swift,
+			);
+			target = T2 /* Share */;
+		};
+		Y1 /* App */ = {isa = PBXFileSystemSynchronizedRootGroup; path = App; sourceTree = "<group>"; };
+		Y2 /* Share */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (X1); path = Share; sourceTree = "<group>"; };
+		G0 = {isa = PBXGroup; children = (Y1, Y2); sourceTree = "<group>"; };
+		T1 /* App */ = {isa = PBXNativeTarget; buildPhases = (S1); fileSystemSynchronizedGroups = (Y1); name = App; productType = "com.apple.product-type.application"; };
+		T2 /* Share */ = {isa = PBXNativeTarget; buildPhases = (S2); name = Share; productType = "com.apple.product-type.app-extension"; };
+		S1 /* Sources */ = {isa = PBXSourcesBuildPhase; files = (); };
+		S2 /* Sources */ = {isa = PBXSourcesBuildPhase; files = (); };
+		P1 /* Project object */ = {isa = PBXProject; mainGroup = G0; targets = (T1, T2); };
+	};
+	rootObject = P1;
+}
+`)
+	m := ReadTargetMembership(dir, []string{"App.xcodeproj/project.pbxproj"})
+	if !m.Resolved {
+		t.Fatal("membership not resolved")
+	}
+	if m.Keeps("Share/ShareViewController.swift") {
+		t.Error("Keeps(Share/ShareViewController.swift) = true, want false: the exception set adds it to the extension")
+	}
+	if !m.Keeps("App/HomeView.swift") {
+		t.Error("the app target's own file was dropped")
+	}
+}
+
+// An exception set for the app target on a folder the app synchronises takes
+// the file out of the app.
+func TestReadTargetMembershipAnExceptionCanRemoveAFileFromTheApp(t *testing.T) {
+	dir := t.TempDir()
+	writePBX(t, dir, `// !$*UTF8*$!
+{
+	objectVersion = 77;
+	objects = {
+		X1 /* Exceptions for "App" folder in "App" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+				Excluded.swift,
+			);
+			target = T1 /* App */;
+		};
+		Y1 /* App */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (X1); path = App; sourceTree = "<group>"; };
+		G0 = {isa = PBXGroup; children = (Y1); sourceTree = "<group>"; };
+		T1 /* App */ = {isa = PBXNativeTarget; buildPhases = (S1); fileSystemSynchronizedGroups = (Y1); name = App; productType = "com.apple.product-type.application"; };
+		S1 /* Sources */ = {isa = PBXSourcesBuildPhase; files = (); };
+		P1 /* Project object */ = {isa = PBXProject; mainGroup = G0; targets = (T1); };
+	};
+	rootObject = P1;
+}
+`)
+	m := ReadTargetMembership(dir, []string{"App.xcodeproj/project.pbxproj"})
+	if m.Keeps("App/Excluded.swift") {
+		t.Error("Keeps(App/Excluded.swift) = true, want false: the exception set takes it out of the app")
+	}
+	if !m.Keeps("App/Kept.swift") {
+		t.Error("a file the app's folder still holds was dropped")
+	}
+}
+
+// A local Swift package is its own module: no Xcode target compiles its sources
+// directly, and it cannot see the SDK unless its own manifest depends on it.
+// IceCubesApp keeps most of its code in Packages/*; a tracking call written into
+// Packages/StatusKit did not compile.
+func TestReadTargetMembershipSkipsLocalPackageSources(t *testing.T) {
+	dir := t.TempDir()
+	writePBX(t, dir, `// !$*UTF8*$!
+{
+	objectVersion = 77;
+	objects = {
+		Y1 /* App */ = {isa = PBXFileSystemSynchronizedRootGroup; path = App; sourceTree = "<group>"; };
+		G0 = {isa = PBXGroup; children = (Y1); sourceTree = "<group>"; };
+		T1 /* App */ = {isa = PBXNativeTarget; buildPhases = (S1); fileSystemSynchronizedGroups = (Y1); name = App; productType = "com.apple.product-type.application"; };
+		S1 /* Sources */ = {isa = PBXSourcesBuildPhase; files = (); };
+		P1 /* Project object */ = {isa = PBXProject; mainGroup = G0; targets = (T1); };
+	};
+	rootObject = P1;
+}
+`)
+	for _, f := range []string{"Package.swift", "Packages/Kit/Package.swift"} {
+		p := filepath.Join(dir, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("// swift-tools-version:5.9\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := ReadTargetMembership(dir, []string{"App.xcodeproj/project.pbxproj"})
+	if m.Keeps("Packages/Kit/Sources/Kit/Editor/TextView.swift") {
+		t.Error("a local package's source was kept")
+	}
+	// A Package.swift at the root is not a nested package: the app's own
+	// unclaimed files stay checked.
+	if !m.Keeps("Scripts/Unclaimed.swift") {
+		t.Error("an unclaimed file outside any nested package was dropped")
+	}
+	if !m.Keeps("App/HomeView.swift") {
+		t.Error("the app target's file was dropped")
+	}
+}

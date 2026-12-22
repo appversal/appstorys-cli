@@ -63,7 +63,7 @@ func planInitSwift(app *App, sites []extract.CallSite) ([]suggest.Suggestion, er
 			Kind:       "init",
 			File:       file,
 			InsertAt:   at,
-			Snippet:    fmt.Sprintf("\n        AppStorys.initialize(apiKey: %s, userID: \"\")", tokenExpr),
+			Snippet:    fmt.Sprintf("\n%sAppStorys.initialize(apiKey: %s, userID: \"\")", statementIndent(data, at, swift.IndentUnit(data)), tokenExpr),
 			Anchor:     entry.Name,
 			Reason:     fmt.Sprintf("Add the AppStorys init call to %s's init", entry.Name),
 			Confidence: 0.8,
@@ -75,7 +75,9 @@ func planInitSwift(app *App, sites []extract.CallSite) ([]suggest.Suggestion, er
 	if !found {
 		return nil, fmt.Errorf("could not re-locate %s in %s", entry.Name, file)
 	}
-	snippet := fmt.Sprintf("\n    init() {\n        AppStorys.initialize(apiKey: %s, userID: \"\")\n    }\n", tokenExpr)
+	unit := swift.IndentUnit(data)
+	member := swift.LineIndent(data, at) + unit
+	snippet := fmt.Sprintf("\n%sinit() {\n%[1]s%[2]sAppStorys.initialize(apiKey: %[3]s, userID: \"\")\n%[1]s}\n", member, unit, tokenExpr)
 	return append([]suggest.Suggestion{{
 		ID:         suggest.StableID("init", file, "new-init-"+entry.Name),
 		Kind:       "init",
@@ -122,6 +124,10 @@ func iosImportSuggestion(tree *sitter.Tree, data []byte, file string) ([]suggest
 // its own), so the generated call reads a build-time value — the same shape
 // the other platforms use — and the developer supplies it there.
 const iosManualSteps = "map an .xcconfig build setting (or the AppStorysAPIToken Info.plist key directly) to the key the generated call reads — the CLI never chooses, reads or stores it, and never edits Info.plist"
+
+// iosPasteKeyStep is what is left once init has wired the key's build
+// settings: the key itself.
+const iosPasteKeyStep = "paste your AppStorys API key into %s (`%s = <key>`) — the CLI wired the build settings that carry it to the init call, but it never chooses, reads or stores the key"
 
 // iosSPMManualSteps is for a project with no Xcode project file: the package
 // wiring writes project.pbxproj, so a bare Package.swift manifest keeps the step

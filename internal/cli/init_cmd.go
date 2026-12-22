@@ -11,7 +11,7 @@ import (
 )
 
 func newInitCmd() *cobra.Command {
-	var apply bool
+	var apply, build bool
 
 	cmd := &cobra.Command{
 		Use:   "init",
@@ -27,6 +27,8 @@ func newInitCmd() *cobra.Command {
 
 			var suggestions []suggest.Suggestion
 			var manualNotes []string
+			ios := false
+			sdkVersion := ""
 			for _, info := range supported {
 				switch info.Platform {
 				case project.Android:
@@ -73,6 +75,7 @@ func newInitCmd() *cobra.Command {
 					}
 					suggestions = append(suggestions, s...)
 				case project.IOS:
+					ios = true
 					sites, err := scanPlatform(app, info)
 					if err != nil {
 						return err
@@ -85,10 +88,24 @@ func newInitCmd() *cobra.Command {
 					if err != nil {
 						return err
 					}
+					config, err := planInitSwiftConfig(app, len(s) > 0)
+					if err != nil {
+						return err
+					}
+					sdkVersion = deps.Version
 					suggestions = append(suggestions, s...)
 					suggestions = append(suggestions, deps.Suggestions...)
+					suggestions = append(suggestions, config.Suggestions...)
 					if len(s) > 0 || len(deps.Suggestions) > 0 || deps.Manual {
 						note := iosManualSteps
+						if config.Xcconfig != "" {
+							// The CLI wired the build settings; what is left is the
+							// key itself, which it never chooses, reads or stores.
+							note = fmt.Sprintf(iosPasteKeyStep, config.Xcconfig, iosKeySetting)
+						}
+						for _, step := range config.Steps {
+							note += "; " + step
+						}
 						if deps.Manual {
 							if deps.XcodeProject {
 								note += "; " + fmt.Sprintf(iosXcodeManualSteps, appStorysPackageURL, deps.ManualWhy)
@@ -145,6 +162,10 @@ func newInitCmd() *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(app.Out, "Applied %d change(s).\n", len(suggestions))
+			if ios {
+				// The report lists what is still the developer's.
+				return finishApply(app, "init", suggestions, manualNotes, sdkVersion, build)
+			}
 			for _, note := range manualNotes {
 				fmt.Fprintln(app.Out, "Still needed manually —", note)
 			}
@@ -153,5 +174,6 @@ func newInitCmd() *cobra.Command {
 	}
 
 	cmd.Flags().BoolVar(&apply, "apply", false, "write the changes (requires a clean git tree)")
+	cmd.Flags().BoolVar(&build, "build", false, "with --apply on iOS: compile the app for the iOS Simulator afterwards and report the result (needs macOS with Xcode)")
 	return cmd
 }

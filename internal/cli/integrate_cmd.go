@@ -19,6 +19,7 @@ func newIntegrateCmd() *cobra.Command {
 		suggestionID  string
 		showDiff      bool
 		apply         bool
+		build         bool
 		format        string
 	)
 
@@ -35,7 +36,11 @@ func newIntegrateCmd() *cobra.Command {
 			}
 
 			var suggestions []suggest.Suggestion
+			ios := false
 			for _, info := range supported {
+				if info.Platform == project.IOS {
+					ios = true
+				}
 				sites, err := scanPlatform(app, info)
 				if err != nil {
 					return err
@@ -75,6 +80,9 @@ func newIntegrateCmd() *cobra.Command {
 					return err
 				}
 				fmt.Fprintf(app.Out, "Applied %d change(s). Screen names are campaign-targeting keys: confirm each one matches what the dashboard expects.\n", len(suggestions))
+				if ios {
+					return finishApply(app, "integrate", suggestions, nil, "", build)
+				}
 				return nil
 			case showDiff:
 				seenID := map[string]bool{}
@@ -100,6 +108,7 @@ func newIntegrateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&suggestionID, "suggestion", "", "act on exactly one suggestion by ID")
 	cmd.Flags().BoolVar(&showDiff, "diff", false, "show a unified diff for each suggestion")
 	cmd.Flags().BoolVar(&apply, "apply", false, "write the changes (requires a clean git tree)")
+	cmd.Flags().BoolVar(&build, "build", false, "with --apply on iOS: compile the app for the iOS Simulator afterwards and report the result (needs macOS with Xcode)")
 	cmd.Flags().StringVar(&format, "format", "table", "output format: table|json")
 
 	cmd.AddCommand(newIntegratePlacementCmd())

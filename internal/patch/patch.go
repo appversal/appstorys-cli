@@ -132,7 +132,7 @@ func Apply(root string, edit Edit) error {
 // changes. --apply requires this so a bad suggestion is always
 // trivially revertable with git.
 func GitClean(root string) (bool, error) {
-	cmd := exec.Command("git", "status", "--porcelain")
+	cmd := exec.Command("git", "status", "--porcelain", "--untracked-files=all")
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {
@@ -144,5 +144,39 @@ func GitClean(root string) (bool, error) {
 		}
 		return false, fmt.Errorf("patch: git status: %w", err)
 	}
-	return len(strings.TrimSpace(string(out))) == 0, nil
+	for _, line := range strings.Split(string(out), "\n") {
+		if len(line) < 4 {
+			continue
+		}
+		file := line[3:]
+		if i := strings.Index(file, " -> "); i >= 0 {
+			file = file[i+len(" -> "):]
+		}
+		if !toolChurn(strings.Trim(file, `"`)) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// toolChurn reports whether a changed path is one IDEs and Finder rewrite on
+// their own, which says nothing about the developer's work and which the CLI
+// never edits: Xcode pins a newly added package in Package.resolved the first
+// time it opens the project (so after `init --apply`, the next `--apply` would
+// otherwise be refused), and keeps per-user window state in xcuserdata. Counting
+// them as dirt makes the developer commit files they never touched.
+func toolChurn(path string) bool {
+	base := path
+	if i := strings.LastIndex(path, "/"); i >= 0 {
+		base = path[i+1:]
+	}
+	switch {
+	case base == "Package.resolved", base == ".DS_Store":
+		return true
+	case strings.HasSuffix(base, ".xcuserstate"):
+		return true
+	case strings.Contains("/"+path, "/xcuserdata/"):
+		return true
+	}
+	return false
 }
