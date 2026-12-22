@@ -136,6 +136,12 @@ func GitClean(root string) (bool, error) {
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {
+		// A directory that is not a git repository at all is a different
+		// situation from a dirty one, and git's own exit status says nothing
+		// useful to the developer reading it: name it.
+		if exit, ok := err.(*exec.ExitError); ok && strings.Contains(string(exit.Stderr), "not a git repository") {
+			return false, fmt.Errorf("%s is not a git repository: --apply needs one so the change can be reviewed and reverted", root)
+		}
 		return false, fmt.Errorf("patch: git status: %w", err)
 	}
 	return len(strings.TrimSpace(string(out))) == 0, nil

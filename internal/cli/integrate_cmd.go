@@ -87,6 +87,7 @@ func newIntegrateCmd() *cobra.Command {
 					fmt.Fprint(app.Out, patch.Render(toEdit(s, !exists), original))
 					fmt.Fprintln(app.Out)
 				}
+				fmt.Fprintln(app.Out, "Nothing was written. Run `appstorys-cli integrate --apply` to write these (needs a git repo with a clean tree).")
 				return nil
 			default:
 				return writeSuggestionReport(app, suggestions)

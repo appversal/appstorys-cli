@@ -71,6 +71,8 @@ func newIntegratePlacementCmd() *cobra.Command {
 			if !apply {
 				fmt.Fprintf(app.Out, "# %s\n", s.Reason)
 				fmt.Fprint(app.Out, patch.Render(toEdit(s, false), data))
+				fmt.Fprintln(app.Out)
+				fmt.Fprintln(app.Out, "Nothing was written. Re-run with the same flags plus `--apply` to write it (needs a git repo with a clean tree).")
 				return nil
 			}
 

@@ -103,6 +103,12 @@ func newInitCmd() *cobra.Command {
 					fmt.Fprint(app.Out, patch.Render(toEdit(s, !exists), original))
 					fmt.Fprintln(app.Out)
 				}
+				// A diff on its own reads as a prompt — a developer answers it,
+				// the shell answers back, and nothing is written. Say what to do.
+				fmt.Fprintln(app.Out, "Nothing was written. Run `appstorys-cli init --apply` to write this (needs a git repo with a clean tree).")
+				for _, note := range manualNotes {
+					fmt.Fprintln(app.Out, "Still needed manually —", note)
+				}
 				return nil
 			}
 
