@@ -3,16 +3,20 @@ package cli
 import (
 	"fmt"
 
+	sitter "github.com/tree-sitter/go-tree-sitter"
+
 	"github.com/appversal/appstorys-cli/internal/extract"
 	"github.com/appversal/appstorys-cli/internal/lang/swift"
 	"github.com/appversal/appstorys-cli/internal/suggest"
+	"github.com/appversal/appstorys-cli/internal/symbols"
 )
 
 // planInitSwift proposes the AppStorys init call for an iOS app, per the
 // spec's placement: the @main App's init (SwiftUI) or the app delegate's
 // application(_:didFinishLaunchingWithOptions:).
 //
-// The init call is proposed here; the SDK package is proposed by
+// The init call is proposed here, with the `import` of the SDK's module that it
+// needs to compile when the file does not have one; the SDK package is proposed by
 // planInitSwiftDependency, which writes it into project.pbxproj. Token storage
 // (an .xcconfig build setting feeding the Info.plist key) stays manual:
 // Info.plist is never edited by the patch layer.
@@ -45,8 +49,16 @@ func planInitSwift(app *App, sites []extract.CallSite) ([]suggest.Suggestion, er
 	}
 	defer closeFn()
 
+	// The call names AppStorys, which only resolves with the SDK's module
+	// imported: writing the call without it leaves an app that does not compile,
+	// even with the package linked.
+	imp, err := iosImportSuggestion(tree, data, file)
+	if err != nil {
+		return nil, err
+	}
+
 	if at, found := swift.LocateClassInitializer(tree, data, entry.Name); found {
-		return []suggest.Suggestion{{
+		return append([]suggest.Suggestion{{
 			ID:         suggest.StableID("init", file, "init-body-"+entry.Name),
 			Kind:       "init",
 			File:       file,
@@ -56,7 +68,7 @@ func planInitSwift(app *App, sites []extract.CallSite) ([]suggest.Suggestion, er
 			Reason:     fmt.Sprintf("Add the AppStorys init call to %s's init", entry.Name),
 			Confidence: 0.8,
 			Requires:   []string{iosManualSteps},
-		}}, nil
+		}}, imp...), nil
 	}
 
 	at, found := swift.LocateClassBody(tree, data, entry.Name)
@@ -64,7 +76,7 @@ func planInitSwift(app *App, sites []extract.CallSite) ([]suggest.Suggestion, er
 		return nil, fmt.Errorf("could not re-locate %s in %s", entry.Name, file)
 	}
 	snippet := fmt.Sprintf("\n    init() {\n        AppStorys.initialize(apiKey: %s, userID: \"\")\n    }\n", tokenExpr)
-	return []suggest.Suggestion{{
+	return append([]suggest.Suggestion{{
 		ID:         suggest.StableID("init", file, "new-init-"+entry.Name),
 		Kind:       "init",
 		File:       file,
@@ -73,6 +85,34 @@ func planInitSwift(app *App, sites []extract.CallSite) ([]suggest.Suggestion, er
 		Anchor:     entry.Name,
 		Reason:     fmt.Sprintf("%s has no init; adding one to place the AppStorys init call", entry.Name),
 		Confidence: 0.7,
+		Requires:   []string{iosManualSteps},
+	}}, imp...), nil
+}
+
+// iosImportSuggestion proposes `import <the SDK module>` for the file that gets
+// the init call, or nothing when the file already imports it. The module name is
+// the symbol map's, the same one the skill tells an agent to import.
+func iosImportSuggestion(tree *sitter.Tree, data []byte, file string) ([]suggest.Suggestion, error) {
+	m, err := symbols.LoadPlatform("ios")
+	if err != nil {
+		return nil, err
+	}
+	if m.Import == "" {
+		return nil, nil
+	}
+	at, snippet, present := swift.LocateImport(tree, data, m.Import)
+	if present {
+		return nil, nil
+	}
+	return []suggest.Suggestion{{
+		ID:         suggest.StableID("init", file, "import-"+m.Import),
+		Kind:       "init",
+		File:       file,
+		InsertAt:   at,
+		Snippet:    snippet,
+		Anchor:     "import-" + m.Import,
+		Reason:     fmt.Sprintf("Import %s, which the init call needs", m.Import),
+		Confidence: 0.9,
 		Requires:   []string{iosManualSteps},
 	}}, nil
 }

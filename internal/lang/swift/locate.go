@@ -224,3 +224,63 @@ func findClassNode(tree *sitter.Tree, src []byte, className string) *sitter.Node
 	walk(tree.RootNode())
 	return found
 }
+
+// LocateImport says how to make a file import module: present is true when a
+// top-level import of it (or of one of its submodules, or with an attribute such
+// as @testable or a kind such as `import struct`) is already there. Otherwise
+// at and snippet place `import module` after the file's last top-level import —
+// or, in a file with none, above its first declaration and below any header
+// comment.
+func LocateImport(tree *sitter.Tree, src []byte, module string) (at int, snippet string, present bool) {
+	root := tree.RootNode()
+	var last *sitter.Node
+	for i := range root.ChildCount() {
+		c := root.Child(i)
+		if c.Kind() != "import_declaration" {
+			continue
+		}
+		if importedModule(c.Utf8Text(src)) == module {
+			return 0, "", true
+		}
+		last = c
+	}
+	if last != nil {
+		return int(last.EndByte()), "\nimport " + module, false
+	}
+	for i := range root.ChildCount() {
+		c := root.Child(i)
+		if k := c.Kind(); k != "comment" && k != "multiline_comment" {
+			return int(c.StartByte()), "import " + module + "\n\n", false
+		}
+	}
+	return len(src), "import " + module + "\n", false
+}
+
+// importKinds are the declaration kinds `import` can name before the path, as in
+// `import struct Foundation.Date`.
+var importKinds = map[string]bool{
+	"typealias": true, "struct": true, "class": true, "enum": true,
+	"protocol": true, "let": true, "var": true, "func": true,
+}
+
+// importedModule returns the top-level module an import declaration names, or ""
+// when the text is not one.
+func importedModule(decl string) string {
+	fields := strings.Fields(decl)
+	i := 0
+	for i < len(fields) && strings.HasPrefix(fields[i], "@") {
+		i++ // @testable, @_exported, @preconcurrency, ...
+	}
+	for i < len(fields) && fields[i] != "import" {
+		i++ // access modifiers: public import, internal import
+	}
+	i++
+	if i < len(fields) && importKinds[fields[i]] {
+		i++
+	}
+	if i >= len(fields) {
+		return ""
+	}
+	module, _, _ := strings.Cut(fields[i], ".")
+	return module
+}
