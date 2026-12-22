@@ -91,7 +91,12 @@ func TestApplyExistingFile(t *testing.T) {
 
 func TestGitCleanNotARepo(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := GitClean(dir); err == nil {
-		t.Error("GitClean() on a non-repo dir expected an error, got nil")
+	_, err := GitClean(dir)
+	if err == nil {
+		t.Fatal("GitClean() on a non-repo dir expected an error, got nil")
+	}
+	// The developer reads this: git's exit status on its own tells them nothing.
+	if !strings.Contains(err.Error(), "not a git repository") {
+		t.Errorf("GitClean() error = %q, want it to say the directory is not a git repository", err)
 	}
 }

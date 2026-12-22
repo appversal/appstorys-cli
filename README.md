@@ -188,7 +188,7 @@ Every `--format json` command writes `{ "schemaVersion": 1, "data": ... }`; an e
 | 2 | Usage or config error |
 | 3 | No project detected under `--root`, or the platform isn't supported by that command |
 | 4 | Reserved for event registration (not in this version) |
-| 5 | Refused: dirty git tree for `--apply`, `skill export` would overwrite a differing file without `--force`, or the repo is linked to a different app than the logged-in account |
+| 5 | Refused: a dirty git tree (or a directory that is not a git repository) for `--apply`, `skill export` would overwrite a differing file without `--force`, or the repo is linked to a different app than the logged-in account |
 
 Failures other than exit 1 print `error: ...` on standard error.
 
@@ -208,7 +208,7 @@ appstorys-cli validate --root ./my-app --fail-on warning --format sarif > appsto
 - **iOS has no per-screen overlay host.** There is one `.withAppStorysOverlays()` on the root view (or `attachOverlaysToKeyWindow()`), so the overlay column in `doctor` is app-wide.
 - **iOS dependency wiring and token storage are manual.** `project.pbxproj` and `Info.plist` are never edited, so adding the AppStorys_iOS package (Embed & Sign) and the `AppStorysAPIToken` build setting are printed as steps after `init`.
 - **`doctor` and `integrate` are heuristics.** They match a screen to its source file, and only see routes registered the common way: manifest Activities and Compose `NavHost` (Android), `MaterialApp(routes:)` and `go_router`'s `GoRoute` including nested routes (Flutter), `<X.Screen component={Y} />` and the static `createXNavigator({ screens: { X: Y } })` API (React Native). Routes registered through `onGenerateRoute`, `Navigator.push`, a render-prop `Screen` child, or a static screen given as an object instead of a plain component, aren't seen.
-- **Dependency setup is only automated on Android.** Flutter (`pubspec.yaml`, desugaring) and React Native (npm packages and peer dependencies, Babel plugin, root wrappers, `appstorys.d.ts`) are printed as manual steps after `init --apply`.
+- **Dependency setup is only automated on Android.** Flutter (`pubspec.yaml`, desugaring) and React Native (npm packages and peer dependencies, Babel plugin, root wrappers, `appstorys.d.ts`) are printed as manual steps by `init`, and again after `--apply`.
 - **Flutter `init` puts the call first in `main()`**, which can land above `WidgetsFlutterBinding.ensureInitialized()`; check the order after applying.
 - **No event suggestions.** The CLI finds and lints event calls but doesn't propose where to add them, and there's no `events register` yet, so nothing is sent to AppStorys.
 - Names are read only from string literals; constants and computed names show up as `<dynamic>`.
