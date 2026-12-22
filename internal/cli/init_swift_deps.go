@@ -57,11 +57,13 @@ type swiftDepsPlan struct {
 // layer is insertion-only, and applySuggestions applies same-file edits
 // highest-offset-first, so they compose.
 //
-// A project file that already references AppStorys is left alone — including one
-// that references it as a local path, which is how a developer pins a workaround
-// copy of the SDK. A second reference to the same product is a duplicate, and the
-// reader cannot tell the two apart for this purpose. That decision is per project
-// file: a repository with several .xcodeproj files wires each of them.
+// A project file whose application targets all link AppStorys is left alone —
+// linked meaning a build file in the frameworks phase, not merely a product
+// dependency. A reference the project already has, remote or a local workaround
+// copy whose manifest declares the product, is reused rather than duplicated:
+// a second reference to the same product is worse than a manual step. That
+// decision is per project file: a repository with several .xcodeproj files wires
+// each of them.
 func planInitSwiftDependency(app *App) (swiftDepsPlan, error) {
 	var plan swiftDepsPlan
 
@@ -99,7 +101,16 @@ func planInitSwiftDependency(app *App) (swiftDepsPlan, error) {
 			plan.ManualWhy = "this project has no application target to link the product into"
 			continue
 		}
-		linkedApps := appTargetsLinking(src, appTargets)
+		linkedApps, broken := appTargetsLinking(app.Root, rel, src, appTargets)
+		if broken != "" {
+			// An application target uses the SDK's product, but through a link
+			// that cannot resolve. The patch layer only inserts, so it cannot
+			// remove the broken object, and writing a second product beside it
+			// would give the target two providers of one name.
+			plan.Manual = true
+			plan.ManualWhy = broken
+			continue
+		}
 		if len(linkedApps) == len(appTargets) {
 			// Every application target links the SDK, so the app can import it.
 			// A link from another target is not enough: an extension cannot
@@ -107,10 +118,12 @@ func planInitSwiftDependency(app *App) (swiftDepsPlan, error) {
 			continue
 		}
 		if len(linkedApps) > 0 {
-			// Some application targets link it and some do not. The CLI links
-			// into one target per project file, so completing this is the
-			// developer's call — but it must not pass in silence: a target that
-			// compiles the init call without the link will not build.
+			// Some application targets link it and some do not. The CLI writes
+			// only into a project file none of whose application targets link
+			// the SDK, and then into one of them; here it writes nothing, and
+			// which of the rest to link is the developer's call — but it must
+			// not pass in silence: a target that compiles the init call without
+			// the link will not build.
 			plan.Manual = true
 			plan.ManualWhy = fmt.Sprintf(
 				"%d application target(s) do not link AppStorys_iOS — add the product to them in Xcode (Frameworks, Libraries and Embedded Content)",
@@ -119,14 +132,18 @@ func planInitSwiftDependency(app *App) (swiftDepsPlan, error) {
 		}
 		// Either the package is not referenced at all, or it is referenced and
 		// nothing the app compiles links it — the state a half-finished Xcode
-		// edit leaves behind. Both are completed here rather than reported: the
+		// edit leaves behind, such as a product dependency with no build file in
+		// the frameworks phase. Both are completed here rather than reported: the
 		// init call this command writes needs the import to compile.
-		written := planPBXPackage(app.Root, src, rel, plan.Version)
+		written, why := planPBXPackage(app.Root, src, rel, plan.Version)
 		if len(written) == 0 {
-			// The writer declined — a project file it cannot follow. Silence
-			// here would leave the init call unbuildable.
+			// The writer declined. Silence here would leave the init call
+			// unbuildable, so the step says what stopped it.
 			plan.Manual = true
 			plan.ManualWhy = fmt.Sprintf("%s could not be wired automatically", rel)
+			if why != "" {
+				plan.ManualWhy += ": " + why
+			}
 			continue
 		}
 		plan.OtherAppTargets += len(appTargets) - 1
@@ -136,18 +153,79 @@ func planInitSwiftDependency(app *App) (swiftDepsPlan, error) {
 }
 
 // appTargetsLinking returns the given application targets that link the
-// AppStorys product.
-func appTargetsLinking(src string, appTargets []string) []string {
-	linked := project.PBXTargetsLinkingProduct(src, appStorysProductName)
-	var out []string
-	for _, t := range linked {
-		for _, a := range appTargets {
-			if t == a {
-				out = append(out, a)
+// AppStorys product: a build file for it in the target's frameworks phase, a
+// product dependency the target lists, and a package pointer that resolves —
+// to a local package that exists on disk and declares the product, when it is
+// local. Naming the product in packageProductDependencies alone does not link
+// it.
+//
+// broken is a step for the developer when an application target uses the
+// product through a link that cannot resolve — a package pointer to an object
+// the file does not define, or a local package that is missing or is not the
+// SDK. Such a target is neither linked nor safe to complete. Targets are
+// visited in id order, so the step is the same on every run.
+func appTargetsLinking(root, rel, src string, appTargets []string) (linked []string, broken string) {
+	for _, a := range appTargets {
+		isLinked := false
+		for _, p := range project.PBXTargetProducts(src, a, appStorysProductName) {
+			if p.Package != "" && !p.PackageDefined {
+				if broken == "" {
+					broken = fmt.Sprintf(
+						"%s: the app target uses the %s product %s, whose package reference %s is not in the file — remove the product in Xcode (Frameworks, Libraries and Embedded Content) and run init again",
+						rel, appStorysProductName, p.ProductID, p.Package)
+				}
+				continue
+			}
+			if p.Local {
+				if state, why := localPackage(root, rel, p.LocalPath); state != localIsSDK {
+					if broken == "" {
+						broken = fmt.Sprintf(
+							"%s: the app target uses the %s product from %s — restore that checkout or replace it with %s in Xcode (Package Dependencies)",
+							rel, appStorysProductName, why, appStorysPackageURL)
+					}
+					continue
+				}
+			}
+			if p.Linked() {
+				isLinked = true
 			}
 		}
+		if isLinked {
+			linked = append(linked, a)
+		}
 	}
-	return out
+	return linked, broken
+}
+
+// localPackageState is what reading a local package reference found.
+type localPackageState int
+
+const (
+	localIsSDK      localPackageState = iota // the manifest declares the product
+	localMissing                             // nothing at relativePath
+	localUnreadable                          // a folder with no readable Package.swift
+	localNotSDK                              // a manifest that does not declare the product
+)
+
+// localPackage reads the local package a reference points at and says whether
+// it provides the SDK; why describes it for a step when it does not. Xcode
+// anchors relativePath at the folder that holds the .xcodeproj — SOURCE_ROOT —
+// not at the bundle itself; rel is the path to project.pbxproj, so its directory
+// is the bundle and the one above it is the project folder.
+func localPackage(root, rel, relativePath string) (state localPackageState, why string) {
+	projectDir := filepath.Dir(filepath.Dir(rel))
+	dir := filepath.Join(root, projectDir, relativePath)
+	if _, err := os.Stat(dir); err != nil {
+		return localMissing, fmt.Sprintf("the local package at %s, which does not exist", relativePath)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "Package.swift"))
+	if err != nil {
+		return localUnreadable, fmt.Sprintf("the local package at %s, whose Package.swift could not be read", relativePath)
+	}
+	if !appStorysProductDecl.Match(data) {
+		return localNotSDK, fmt.Sprintf("the local package at %s, which does not declare the %s product", relativePath, appStorysProductName)
+	}
+	return localIsSDK, ""
 }
 
 // appStorysProductDecl matches the SDK's product or package declaration in a
@@ -159,42 +237,45 @@ var appStorysProductDecl = regexp.MustCompile(`(?i)name:\s*"` + appStorysProduct
 // appStorysReference finds the package reference a project file already has for
 // the SDK: a remote reference whose URL names it, or a local one whose manifest
 // declares its product. The id it returns is what a product written later has to
-// point at.
+// point at, and comment is the one Xcode writes after a pointer to it.
 //
-// ok is false when a local reference exists that cannot be read. Such a package
-// might be the SDK, and writing a second reference to the same product would
-// leave two providers of one product name — worse than declining, which the
-// caller turns into a step for the developer.
-func appStorysReference(root, rel, src string) (id string, found, ok bool) {
-	if id, ok := project.PBXReferenceIDFor(src, appStorysPackageName); ok {
-		return id, true, true
+// A local reference is identified by its manifest, never by its folder name: a
+// folder called Appstorys_iOS can be missing or hold some other package.
+//
+// declined is non-empty when a local reference exists that might be the SDK but
+// cannot be confirmed — its manifest cannot be read, or its folder is named
+// after the SDK and its manifest does not declare the product. Writing a second
+// reference beside it could leave two providers of one product name, and
+// reusing it would point the app at a package it cannot resolve; declining is
+// better than either, and the caller turns the reason into a step.
+func appStorysReference(root, rel, src string) (id, comment string, found bool, declined string) {
+	if id, ok := project.PBXRemoteReferenceIDFor(src, appStorysPackageName); ok {
+		return id, fmt.Sprintf("XCRemoteSwiftPackageReference \"%s\"", appStorysPackageName), true, ""
 	}
-	// A local package's relativePath is anchored at the folder that holds the
-	// .xcodeproj — SOURCE_ROOT — not at the bundle itself. rel is the path to
-	// project.pbxproj, so its directory is the bundle and the one above it is the
-	// project folder.
-	projectDir := filepath.Dir(filepath.Dir(rel))
 	for _, local := range project.PBXLocalReferences(src) {
-		manifest := filepath.Join(root, projectDir, local.Path, "Package.swift")
-		data, err := os.ReadFile(manifest)
-		if err != nil {
-			return "", false, false
+		state, why := localPackage(root, rel, local.Path)
+		if state == localIsSDK {
+			return local.ID, fmt.Sprintf("XCLocalSwiftPackageReference \"%s\"", local.Path), true, ""
 		}
-		if appStorysProductDecl.Match(data) {
-			return local.ID, true, true
+		namedLikeTheSDK := strings.EqualFold(filepath.Base(local.Path), appStorysPackageName)
+		if namedLikeTheSDK || state != localNotSDK {
+			return "", "", false, "it references " + why
 		}
+		// A readable package that is not the SDK and is not named like it is
+		// some other dependency: it says nothing about this one.
 	}
-	return "", false, true
+	return "", "", false, ""
 }
 
 // appStorysProduct finds a product dependency object a project file already has
-// for the SDK whose own `package` pointer resolves. One that points at a
-// reference the file no longer defines is a leftover — reusing it would carry the
-// dangling pointer forward.
-func appStorysProduct(src string) (string, bool) {
+// for the SDK whose own `package` pointer is the reference the CLI is reusing.
+// One that points at a reference the file no longer defines is a leftover —
+// reusing it would carry the dangling pointer forward — and one that points at
+// some other reference is not the package the CLI identified as the SDK.
+func appStorysProduct(src, refID string) (string, bool) {
 	for _, id := range project.PBXProductDependencyIDs(src, appStorysProductName) {
 		pkg, ok := project.PBXObjectAttr(src, id, "package")
-		if ok && project.PBXObjectDefined(src, pkg) {
+		if ok && pkg == refID && project.PBXObjectDefined(src, pkg) {
 			return id, true
 		}
 	}
@@ -202,38 +283,67 @@ func appStorysProduct(src string) (string, bool) {
 }
 
 // planPBXPackage builds the insertions for one project.pbxproj: whatever the
-// project is missing to link the SDK into its app target. A package the project
-// already references is not referenced twice — the reference is reused — but the
-// product link and the build file are written even then, because a reference
-// nothing links cannot be imported.
-func planPBXPackage(root, src, rel, version string) []suggest.Suggestion {
+// project is missing to link the SDK into its app target. What the target or
+// the project already has is reused, not written twice — a product the target
+// already lists, a build file already in its frameworks phase, a reference the
+// project already has — and the pieces still missing are written even then,
+// because a reference or a product dependency nothing links cannot be imported.
+//
+// When it writes nothing, why names what stopped it, for the developer's step.
+// The caller has already declined a target whose existing link cannot resolve.
+func planPBXPackage(root, src, rel, version string) ([]suggest.Suggestion, string) {
 	target, ok := project.PBXAppTargetID(src)
 	if !ok {
 		// No application target: the package would have nothing to link into.
-		return nil
+		return nil, "it has no application target"
 	}
 	projectID, ok := project.PBXProjectObjectID(src)
 	if !ok {
-		return nil
+		return nil, "it has no project object"
 	}
 
-	// What the project already has decides what is written. A reference is
-	// reused rather than duplicated — and its id is what the product has to point
-	// at, so a product written against a fresh id would dangle. An existing
-	// product object is reused for the same reason: its own `package` pointer is
-	// already resolved.
-	refID, hasReference, ok := appStorysReference(root, rel, src)
-	if !ok {
-		return nil
+	// What the target already uses comes first: a product it lists, or links,
+	// whose package resolves is the one to finish wiring — it carries its own
+	// reference, so nothing else is written for it. Products are in id order.
+	var (
+		prodID, refID, refComment string
+		hasProduct, hasReference  bool
+		listed                    bool
+		buildFileID               string
+	)
+	for _, p := range project.PBXTargetProducts(src, target, appStorysProductName) {
+		if p.Package == "" || p.PackageDefined {
+			prodID, hasProduct, listed, buildFileID = p.ProductID, true, p.Listed, p.BuildFile
+			break
+		}
 	}
-	if !hasReference {
-		refID = pbxPackageID(rel, "reference")
-	}
-	prodID, hasProduct := appStorysProduct(src)
+	hasBuildFile := buildFileID != ""
+
 	if !hasProduct {
-		prodID = pbxPackageID(rel, "product")
+		// A reference is reused rather than duplicated — and its id is what the
+		// product has to point at, so a product written against a fresh id would
+		// dangle. An existing product object is reused only when its own
+		// `package` pointer is that reference.
+		var declined string
+		refID, refComment, hasReference, declined = appStorysReference(root, rel, src)
+		if declined != "" {
+			return nil, declined
+		}
+		if !hasReference {
+			refID = pbxPackageID(rel, "reference")
+			refComment = fmt.Sprintf("XCRemoteSwiftPackageReference \"%s\"", appStorysPackageName)
+		}
+		prodID, hasProduct = appStorysProduct(src, refID)
+		if !hasProduct {
+			prodID = pbxPackageID(rel, "product")
+		}
+		// A product the target does not use, reused or new, has to be listed.
+		listed = false
 	}
-	buildFileID := pbxPackageID(rel, "buildfile")
+	if !hasBuildFile {
+		buildFileID = pbxPackageID(rel, "buildfile")
+	}
+	writeReference := !hasReference && refID != ""
 
 	var out []suggest.Suggestion
 	add := func(at int, snippet, reason, anchor string) {
@@ -265,7 +375,7 @@ func planPBXPackage(root, src, rel, version string) []suggest.Suggestion {
 	}
 
 	// 1. the package reference, when the project has none
-	if !hasReference {
+	if writeReference {
 		addObject("XCRemoteSwiftPackageReference", fmt.Sprintf(
 			"		%s /* XCRemoteSwiftPackageReference \"%s\" */ = {\n"+
 				"			isa = XCRemoteSwiftPackageReference;\n"+
@@ -285,21 +395,23 @@ func planPBXPackage(root, src, rel, version string) []suggest.Suggestion {
 		addObject("XCSwiftPackageProductDependency", fmt.Sprintf(
 			"		%s /* %s */ = {\n"+
 				"			isa = XCSwiftPackageProductDependency;\n"+
-				"			package = %s /* XCRemoteSwiftPackageReference \"%s\" */;\n"+
+				"			package = %s /* %s */;\n"+
 				"			productName = %s;\n"+
 				"		};\n",
-			prodID, appStorysProductName, refID, appStorysPackageName, appStorysProductName),
+			prodID, appStorysProductName, refID, refComment, appStorysProductName),
 			fmt.Sprintf("Add the %s product dependency", appStorysProductName),
 			"package-product")
 	}
 
-	// 3. the build file that links it
-	addObject("PBXBuildFile", fmt.Sprintf("\t\t%s /* %s in Frameworks */ = {isa = PBXBuildFile; productRef = %s /* %s */; };\n",
-		buildFileID, appStorysProductName, prodID, appStorysProductName),
-		fmt.Sprintf("Link %s into the app target", appStorysProductName), "package-build-file")
+	// 3. the build file that links it, unless the frameworks phase has one
+	if !hasBuildFile {
+		addObject("PBXBuildFile", fmt.Sprintf("\t\t%s /* %s in Frameworks */ = {isa = PBXBuildFile; productRef = %s /* %s */; };\n",
+			buildFileID, appStorysProductName, prodID, appStorysProductName),
+			fmt.Sprintf("Link %s into the app target", appStorysProductName), "package-build-file")
+	}
 
 	// 4. the project's list of references, when the reference is new
-	if !hasReference {
+	if writeReference {
 		refEntry := fmt.Sprintf("%s /* XCRemoteSwiftPackageReference \"%s\" */", refID, appStorysPackageName)
 		if at, text, ok := project.PBXAppendToList(src, projectID, "packageReferences", refEntry); ok {
 			add(at, text, "Record the package reference on the project", "project-package-references")
@@ -310,14 +422,20 @@ func planPBXPackage(root, src, rel, version string) []suggest.Suggestion {
 		}
 	}
 
-	// 5. the target's product dependency list
+	// 5. the target's product dependency list, unless it already names the product
 	prodEntry := fmt.Sprintf("%s /* %s */", prodID, appStorysProductName)
-	if at, text, ok := project.PBXAppendToList(src, target, "packageProductDependencies", prodEntry); ok {
+	if listed {
+		// nothing to add
+	} else if at, text, ok := project.PBXAppendToList(src, target, "packageProductDependencies", prodEntry); ok {
 		add(at, text, fmt.Sprintf("Link %s from the app target", appStorysProductName), "target-package-products")
 	} else if at, ok := project.PBXKeyInsertAt(src, target); ok {
 		add(at, "\n"+project.PBXObjectIndent(src, target)+"packageProductDependencies = (\n"+"\t\t\t\t"+prodEntry+",\n"+
 			project.PBXObjectIndent(src, target)+");",
 			fmt.Sprintf("Link %s from the app target", appStorysProductName), "target-package-products")
+	}
+	if hasBuildFile {
+		// The frameworks phase already links it; only the list entry was missing.
+		return out, ""
 	}
 
 	// 6. the frameworks phase that actually links it — creating the phase when
@@ -358,7 +476,10 @@ func planPBXPackage(root, src, rel, version string) []suggest.Suggestion {
 		add(at, text, fmt.Sprintf("Link %s in the frameworks phase", appStorysProductName), "frameworks-files")
 	}
 
-	return out
+	if len(out) == 0 {
+		return nil, "the CLI could not find where to insert the package in it"
+	}
+	return out, ""
 }
 
 // pbxPackageID is a 24-hex-digit Xcode object id, derived from what it names so

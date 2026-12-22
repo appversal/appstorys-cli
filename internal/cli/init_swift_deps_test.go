@@ -154,11 +154,65 @@ func TestPlanInitSwiftDependencyIsIdempotent(t *testing.T) {
 	}
 }
 
-// The dev's own app links the SDK as a local package. Adding a remote reference
-// on top would be a second dependency on the same product.
+// The shipped xcodeproj-spm fixture references the package and lists its product
+// on the app target, but no frameworks phase holds a build file for it: the
+// package is resolved and never linked, and the init call would not compile. It
+// must not read as wired. The CLI completes it — reusing the reference and the
+// product it already has, adding only the build file and the phase — and a
+// second run then proposes nothing.
+func TestPlanInitSwiftDependencyCompletesAProductWithNoBuildFile(t *testing.T) {
+	const spm = "../../testdata/fixtures/ios/xcodeproj-spm"
+	before, err := os.ReadFile(filepath.Join(spm, "Appversal_demo.xcodeproj/project.pbxproj"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target, ok := project.PBXAppTargetID(string(before)); !ok {
+		t.Fatal("the fixture has no application target")
+	} else if linked := project.PBXTargetsLinkingProduct(string(before), appStorysProductName); len(linked) != 0 {
+		t.Fatalf("the fixture reads as linked by %v; it lists the product on %s but has no build file", linked, target)
+	}
+
+	root, summary, written := planDeps(t, spm)
+	if len(summary) == 0 {
+		t.Fatal("planInitSwiftDependency() proposed nothing for a product dependency no frameworks phase links")
+	}
+	if n := strings.Count(written, "isa = XCRemoteSwiftPackageReference;"); n != 1 {
+		t.Errorf("the written project has %d remote references, want the one it had", n)
+	}
+	if n := strings.Count(written, "isa = XCSwiftPackageProductDependency;"); n != 1 {
+		t.Errorf("the written project has %d product dependencies, want the one it had", n)
+	}
+	target, _ := project.PBXAppTargetID(written)
+	if linked := project.PBXTargetsLinkingProduct(written, appStorysProductName); len(linked) != 1 || linked[0] != target {
+		t.Errorf("PBXTargetsLinkingProduct() = %v, want the app target %s", linked, target)
+	}
+	products, _ := project.PBXListIDs(written, target, "packageProductDependencies")
+	if len(products) != 1 {
+		t.Errorf("the app target lists %v, want its one product, not a second entry", products)
+	}
+	if dangling := danglingIDs(t, written); len(dangling) != 0 {
+		t.Errorf("the written project points at undefined ids: %v", dangling)
+	}
+
+	again, err := planInitSwiftDependency(testApp(t, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(again.Suggestions) != 0 || again.Manual {
+		t.Errorf("a second plan = %+v, want nothing: the app target links the SDK now", again)
+	}
+}
+
+// What a wired project looks like: the product listed on the app target, a build
+// file for it in the target's frameworks phase, and a package pointer that
+// resolves. Nothing is added to it and nothing is asked of the developer.
 func TestPlanInitSwiftDependencySkipsAProjectThatAlreadyHasTheSDK(t *testing.T) {
-	app := testApp(t, "../../testdata/fixtures/ios/xcodeproj-spm")
-	plan, err := planInitSwiftDependency(app)
+	root := writeFiles(t, map[string]string{
+		"Demo.xcodeproj/project.pbxproj": demoPBX(remoteRef+linkedProduct("R1 /* XCRemoteSwiftPackageReference \"Appstorys_iOS\" */"),
+			"R1 /* XCRemoteSwiftPackageReference \"Appstorys_iOS\" */"),
+		"Demo/App.swift": demoAppSwift,
+	})
+	plan, err := planInitSwiftDependency(testApp(t, root))
 	if err != nil {
 		t.Fatalf("planInitSwiftDependency() error = %v", err)
 	}
@@ -166,7 +220,7 @@ func TestPlanInitSwiftDependencySkipsAProjectThatAlreadyHasTheSDK(t *testing.T) 
 		t.Errorf("planInitSwiftDependency() proposed %d change(s) for a project that already has the SDK", len(plan.Suggestions))
 	}
 	if plan.Manual {
-		t.Error("planInitSwiftDependency() asked for a manual package step on a project that already has the SDK")
+		t.Errorf("plan = %+v, want no manual package step on a project that already has the SDK", plan)
 	}
 }
 
@@ -487,9 +541,9 @@ struct DemoApp: App {
 }
 
 // A project with several application targets where only some link the SDK: the
-// CLI links into one target per project file, so it reports the rest rather than
-// passing in silence — a target that compiles the init call without the link
-// will not build.
+// CLI writes nothing into such a file — which of the rest to link is the
+// developer's call — so it reports them rather than passing in silence: a target
+// that compiles the init call without the link will not build.
 func TestPlanInitSwiftDependencyReportsPartlyLinkedAppTargets(t *testing.T) {
 	root := writeFiles(t, map[string]string{
 		"Demo.xcodeproj/project.pbxproj": `// !$*UTF8*$!
@@ -502,11 +556,20 @@ func TestPlanInitSwiftDependencyReportsPartlyLinkedAppTargets(t *testing.T) {
 		};
 		D1 /* AppStorys_iOS */ = {
 			isa = XCSwiftPackageProductDependency;
+			package = R1 /* XCRemoteSwiftPackageReference "Appstorys_iOS" */;
 			productName = AppStorys_iOS;
+		};
+		B1 /* AppStorys_iOS in Frameworks */ = {isa = PBXBuildFile; productRef = D1 /* AppStorys_iOS */; };
+		F1 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+				B1 /* AppStorys_iOS in Frameworks */,
+			);
 		};
 		T1 /* Demo */ = {
 			isa = PBXNativeTarget;
 			buildPhases = (
+				F1 /* Frameworks */,
 			);
 			name = Demo;
 			packageProductDependencies = (
@@ -637,8 +700,10 @@ let package = Package(
 	if n := strings.Count(written, "isa = XCRemoteSwiftPackageReference;"); n != 0 {
 		t.Errorf("the written project has %d remote references, want none: the local one provides the product", n)
 	}
-	if !strings.Contains(written, "package = L1 /*") {
-		t.Errorf("the product does not point at the local reference:\n%s", written)
+	// The comment after the pointer names the section the reference is in, as
+	// Xcode writes it: a local reference is not an XCRemoteSwiftPackageReference.
+	if !strings.Contains(written, `package = L1 /* XCLocalSwiftPackageReference "../iOSSDK-Downgraded-15" */;`) {
+		t.Errorf("the product does not point at the local reference, with its comment:\n%s", written)
 	}
 	if dangling := danglingIDs(t, written); len(dangling) != 0 {
 		t.Errorf("the written project points at undefined ids: %v", dangling)
@@ -935,5 +1000,228 @@ struct DemoApp: App {
 	}
 	if !strings.Contains(first, "package = R1 /*") {
 		t.Errorf("the product points at %q, want the first reference by id", first)
+	}
+}
+
+// demoPBX is a one-target project file holding extra objects; packageRefs, when
+// set, is the project's packageReferences entry. The app target lists D1 and
+// links it through F1 when the objects define them.
+func demoPBX(objects, packageRefs string) string {
+	refs := ""
+	if packageRefs != "" {
+		refs = "\t\t\tpackageReferences = (\n\t\t\t\t" + packageRefs + ",\n\t\t\t);\n"
+	}
+	return `// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	objects = {
+` + objects + `		T1 /* Demo */ = {
+			isa = PBXNativeTarget;
+			buildPhases = (
+				F1 /* Frameworks */,
+			);
+			name = Demo;
+			packageProductDependencies = (
+				D1 /* AppStorys_iOS */,
+			);
+			productType = "com.apple.product-type.application";
+		};
+		P1 /* Project object */ = {
+			isa = PBXProject;
+` + refs + `			targets = (
+				T1 /* Demo */,
+			);
+		};
+	};
+	rootObject = P1 /* Project object */;
+}
+`
+}
+
+const demoAppSwift = `import SwiftUI
+
+@main
+struct DemoApp: App {
+    var body: some Scene {
+        WindowGroup { ContentView() }
+    }
+}
+`
+
+const remoteRef = `		R1 /* XCRemoteSwiftPackageReference "Appstorys_iOS" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/appversal/Appstorys_iOS";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 5.0.6;
+			};
+		};
+`
+
+// linkedProduct is the product D1 pointing at pkg, its build file B1 and the
+// frameworks phase F1 that holds it: everything that links the product, whether
+// or not pkg resolves.
+func linkedProduct(pkg string) string {
+	return `		D1 /* AppStorys_iOS */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = ` + pkg + `;
+			productName = AppStorys_iOS;
+		};
+		B1 /* AppStorys_iOS in Frameworks */ = {isa = PBXBuildFile; productRef = D1 /* AppStorys_iOS */; };
+		F1 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B1 /* AppStorys_iOS in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+`
+}
+
+// assertDeclines checks that the CLI proposes nothing for the project, says why
+// in a step containing want, and that init prints that step and leaves the file
+// as it was.
+func assertDeclines(t *testing.T, root, rel, want string) {
+	t.Helper()
+	before, err := os.ReadFile(filepath.Join(root, rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planInitSwiftDependency(testApp(t, root))
+	if err != nil {
+		t.Fatalf("planInitSwiftDependency() error = %v", err)
+	}
+	if len(plan.Suggestions) != 0 {
+		t.Errorf("planInitSwiftDependency() proposed %d change(s), want none", len(plan.Suggestions))
+	}
+	if !plan.Manual || !strings.Contains(plan.ManualWhy, want) {
+		t.Errorf("plan.ManualWhy = %q (Manual %v), want a step containing %q", plan.ManualWhy, plan.Manual, want)
+	}
+	out := runRootCmd(t, root, "init")
+	if !strings.Contains(out, want) {
+		t.Errorf("init does not print the step %q:\n%s", want, out)
+	}
+	if strings.Contains(out, "project.pbxproj\n+++") {
+		t.Errorf("init proposes a project.pbxproj change it should decline:\n%s", out)
+	}
+	after, err := os.ReadFile(filepath.Join(root, rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Error("init changed project.pbxproj while declining")
+	}
+}
+
+// A local reference whose folder is named after the SDK is not the SDK until its
+// manifest says so. Trusting the name would write a product and build file
+// pointing at a package that either is not there (a fresh clone without the
+// vendored copy) or does not provide AppStorys_iOS — init would exit 0 and the
+// app would not resolve. It declines with a step instead, exactly as a local
+// reference with any other name does.
+func TestPlanInitSwiftDependencyDoesNotTrustALocalFolderName(t *testing.T) {
+	const pbxRel = "app/Demo.xcodeproj/project.pbxproj"
+	local := `		L1 /* XCLocalSwiftPackageReference "../Appstorys_iOS" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../Appstorys_iOS;
+		};
+`
+	// No product, no build file: only the reference, which nothing links.
+	pbx := strings.Replace(demoPBX(local, `L1 /* XCLocalSwiftPackageReference "../Appstorys_iOS" */`),
+		"\t\t\t\tF1 /* Frameworks */,\n", "", 1)
+	pbx = strings.Replace(pbx, "\t\t\t\tD1 /* AppStorys_iOS */,\n", "", 1)
+
+	cases := []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{
+			name:  "the folder is absent",
+			files: map[string]string{},
+			want:  "the local package at ../Appstorys_iOS, which does not exist",
+		},
+		{
+			name: "the manifest does not declare the product",
+			files: map[string]string{
+				"Appstorys_iOS/Package.swift": `// swift-tools-version:5.9
+import PackageDescription
+// A fork kept for AppStorys_iOS experiments; it ships something else.
+let package = Package(
+    name: "Experiments",
+    products: [.library(name: "Experiments", targets: ["Experiments"])]
+)
+`,
+			},
+			want: "the local package at ../Appstorys_iOS, which does not declare the AppStorys_iOS product",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			files := map[string]string{
+				pbxRel:               pbx,
+				"app/Demo/App.swift": demoAppSwift,
+			}
+			for k, v := range c.files {
+				files[k] = v
+			}
+			tmp := writeFiles(t, files)
+			assertDeclines(t, filepath.Join(tmp, "app"), "Demo.xcodeproj/project.pbxproj", c.want)
+		})
+	}
+}
+
+// A product the app target links — build file and all — whose package pointer
+// names an object the file does not define is not a link: Xcode cannot resolve
+// the package. The patch layer cannot remove the broken product, and a second
+// product beside it would give the target two of one name, so this is a step.
+func TestPlanInitSwiftDependencyNamesADanglingLinkedProduct(t *testing.T) {
+	root := writeFiles(t, map[string]string{
+		"Demo.xcodeproj/project.pbxproj": demoPBX(linkedProduct("GONE /* a reference that no longer exists */"), ""),
+		"Demo/App.swift":                 demoAppSwift,
+	})
+	assertDeclines(t, root, "Demo.xcodeproj/project.pbxproj",
+		"whose package reference GONE is not in the file")
+}
+
+// A product the app target links from a local package whose folder is not on
+// disk does not link anything this checkout can build — checkable offline, and a
+// step rather than silence.
+func TestPlanInitSwiftDependencyNamesAMissingLocalPackage(t *testing.T) {
+	local := `		L1 /* XCLocalSwiftPackageReference "../Appstorys_iOS" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../Appstorys_iOS;
+		};
+`
+	tmp := writeFiles(t, map[string]string{
+		"app/Demo.xcodeproj/project.pbxproj": demoPBX(local+linkedProduct(`L1 /* XCLocalSwiftPackageReference "../Appstorys_iOS" */`),
+			`L1 /* XCLocalSwiftPackageReference "../Appstorys_iOS" */`),
+		"app/Demo/App.swift": demoAppSwift,
+	})
+	root := filepath.Join(tmp, "app")
+	assertDeclines(t, root, "Demo.xcodeproj/project.pbxproj",
+		"the local package at ../Appstorys_iOS, which does not exist")
+
+	// With the checkout beside the project folder, the same file is wired and
+	// nothing is asked.
+	if err := os.MkdirAll(filepath.Join(tmp, "Appstorys_iOS"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "Appstorys_iOS", "Package.swift"), []byte(`// swift-tools-version:5.9
+import PackageDescription
+let package = Package(
+    name: "Appstorys_iOS",
+    products: [.library(name: "AppStorys_iOS", targets: ["AppStorys_iOS"])]
+)
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planInitSwiftDependency(testApp(t, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Suggestions) != 0 || plan.Manual {
+		t.Errorf("plan = %+v, want nothing: the local package is there and linked", plan)
 	}
 }

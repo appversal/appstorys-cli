@@ -408,40 +408,33 @@ func PBXObjectDefined(src, objectID string) bool {
 	return ok
 }
 
-// PBXReferenceIDFor returns the id of the package reference whose name matches,
-// so an object added later can point at the reference the project already has
-// instead of at a new one.
-func PBXReferenceIDFor(src, packageName string) (string, bool) {
-	// A project can hold both a remote reference and a local one naming the same
-	// package. Which is reused has to be the same on every run — the dry run and
-	// the --apply that follows are separate planning runs, and the developer
-	// approves what the first one showed. The remote reference wins: it is the
-	// published package, and the local one is usually a workaround copy.
-	// Both lists are sorted before one is chosen: the object table is a map, and a
-	// second remote reference naming the same package (a mirror or a fork) makes
-	// the answer otherwise depend on iteration order.
-	var remote, local []string
+// PBXRemoteReferenceIDFor returns the id of the remote package reference whose
+// repository URL names this package, so an object added later can point at the
+// reference the project already has instead of at a new one.
+//
+// A local reference is never matched here, by its folder name or otherwise: a
+// folder called after the SDK can be missing (a fresh clone without the vendored
+// copy) or hold a package that does not declare the product, and trusting the
+// name would point the app at something it cannot resolve. A local reference is
+// identified by reading the manifest it points at, which needs the file system
+// and so is the caller's job.
+func PBXRemoteReferenceIDFor(src, packageName string) (string, bool) {
+	// A second remote reference naming the same package (a mirror or a fork) is
+	// possible, and the object table is a map: sort before choosing, because the
+	// dry run and the --apply that follows are separate planning runs and the
+	// developer approves what the first one showed.
+	var remote []string
 	for id, o := range parsePBXObjects(src) {
-		switch o.isa {
-		case "XCRemoteSwiftPackageReference":
-			if strings.EqualFold(packageNameFromURL(o.attrs["repositoryURL"]), packageName) {
-				remote = append(remote, id)
-			}
-		case "XCLocalSwiftPackageReference":
-			if strings.EqualFold(filepath.Base(o.attrs["relativePath"]), packageName) {
-				local = append(local, id)
-			}
+		if o.isa == "XCRemoteSwiftPackageReference" &&
+			strings.EqualFold(packageNameFromURL(o.attrs["repositoryURL"]), packageName) {
+			remote = append(remote, id)
 		}
 	}
+	if len(remote) == 0 {
+		return "", false
+	}
 	sort.Strings(remote)
-	if len(remote) > 0 {
-		return remote[0], true
-	}
-	sort.Strings(local)
-	if len(local) > 0 {
-		return local[0], true
-	}
-	return "", false
+	return remote[0], true
 }
 
 // PBXProductDependencyIDs returns the ids of the product-dependency objects with
@@ -476,24 +469,109 @@ func PBXLocalReferences(src string) []PBXLocalReference {
 	return out
 }
 
+// PBXTargetProduct is one product object with a given name that a target uses,
+// and the evidence of how far it is wired.
+type PBXTargetProduct struct {
+	// ProductID is the XCSwiftPackageProductDependency object.
+	ProductID string
+	// Listed is true when the target names it in packageProductDependencies.
+	Listed bool
+	// BuildFile is the id of a PBXBuildFile for it in one of the target's
+	// frameworks phases — what actually links it — or "" when there is none.
+	BuildFile string
+	// Package is the product's `package` pointer, "" when it has none.
+	Package string
+	// PackageDefined is true when Package names an object the file defines.
+	PackageDefined bool
+	// LocalPath is the relativePath of the reference when Package is an
+	// XCLocalSwiftPackageReference, so a caller can check it exists on disk.
+	LocalPath string
+	// Local is true when Package is an XCLocalSwiftPackageReference.
+	Local bool
+}
+
+// PBXTargetProducts returns the product objects called productName that a
+// target uses, either by listing them as package product dependencies or by
+// linking a build file for them in a frameworks phase, in product-id order.
+func PBXTargetProducts(src, targetID, productName string) []PBXTargetProduct {
+	objs := parsePBXObjects(src)
+	t, ok := objs[targetID]
+	if !ok {
+		return nil
+	}
+	byID := map[string]*PBXTargetProduct{}
+	get := func(productID string) *PBXTargetProduct {
+		p, ok := objs[productID]
+		if !ok || p.isa != "XCSwiftPackageProductDependency" || !strings.EqualFold(p.attrs["productName"], productName) {
+			return nil
+		}
+		if tp, ok := byID[productID]; ok {
+			return tp
+		}
+		tp := &PBXTargetProduct{ProductID: productID, Package: p.attrs["package"]}
+		if ref, ok := objs[tp.Package]; ok && tp.Package != "" {
+			tp.PackageDefined = true
+			if ref.isa == "XCLocalSwiftPackageReference" {
+				tp.Local = true
+				tp.LocalPath = ref.attrs["relativePath"]
+			}
+		}
+		byID[productID] = tp
+		return tp
+	}
+	for _, productID := range t.lists["packageProductDependencies"] {
+		if tp := get(productID); tp != nil {
+			tp.Listed = true
+		}
+	}
+	for _, phaseID := range t.lists["buildPhases"] {
+		if objs[phaseID].isa != "PBXFrameworksBuildPhase" {
+			continue
+		}
+		for _, fileID := range objs[phaseID].lists["files"] {
+			f := objs[fileID]
+			if f.isa != "PBXBuildFile" {
+				continue
+			}
+			if tp := get(f.attrs["productRef"]); tp != nil && tp.BuildFile == "" {
+				tp.BuildFile = fileID
+			}
+		}
+	}
+	out := make([]PBXTargetProduct, 0, len(byID))
+	for _, tp := range byID {
+		out = append(out, *tp)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ProductID < out[j].ProductID })
+	return out
+}
+
+// Linked reports whether the file alone shows this product linked into the
+// target: listed as a dependency, a build file for it in a frameworks phase, and
+// a package pointer that resolves. A product with no pointer at all is the
+// format older Xcode versions wrote for a local package added as a folder, and
+// is judged by the other two. Whether a local package's folder exists is a
+// file-system question the caller still has to ask.
+func (p PBXTargetProduct) Linked() bool {
+	return p.Listed && p.BuildFile != "" && (p.Package == "" || p.PackageDefined)
+}
+
 // PBXTargetsLinkingProduct returns the ids of the targets that link a product
 // with this name. It is what distinguishes "the SDK is wired into this target"
-// from "something in the project mentions it": a product linked only by an app
-// extension does not make the app able to import the SDK, and the extension
-// cannot import it either.
+// from "something in the project mentions it": a target links a product only
+// when it lists it, a build file for it sits in the target's frameworks phase,
+// and the product's package pointer resolves. A product named in
+// packageProductDependencies with no build file is referenced but never linked,
+// and a product linked only by an app extension does not make the app able to
+// import the SDK.
 func PBXTargetsLinkingProduct(src, productName string) []string {
-	objs := parsePBXObjects(src)
 	var out []string
-	for id, o := range objs {
+	for id, o := range parsePBXObjects(src) {
 		if o.isa != "PBXNativeTarget" {
 			continue
 		}
-		for _, productID := range o.lists["packageProductDependencies"] {
-			p, ok := objs[productID]
-			if !ok || p.isa != "XCSwiftPackageProductDependency" {
-				continue
-			}
-			if strings.EqualFold(p.attrs["productName"], productName) {
+		for _, p := range PBXTargetProducts(src, id, productName) {
+			if p.Linked() {
 				out = append(out, id)
 				break
 			}

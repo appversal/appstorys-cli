@@ -286,15 +286,32 @@ func insertAt(src string, at int, text string) []byte {
 
 func TestPBXTargetsLinkingProductIsPerTarget(t *testing.T) {
 	withProduct := strings.Replace(pbxFixture, "/* Begin PBXGroup section */",
-		"/* Begin XCSwiftPackageProductDependency section */\n"+
-			"\t\tD1 /* AppStorys_iOS */ = {isa = XCSwiftPackageProductDependency; productName = AppStorys_iOS; };\n"+
-			"/* End XCSwiftPackageProductDependency section */\n\n/* Begin PBXGroup section */", 1)
+		"/* Begin XCRemoteSwiftPackageReference section */\n"+
+			"\t\tR1 /* XCRemoteSwiftPackageReference \"Appstorys_iOS\" */ = {isa = XCRemoteSwiftPackageReference; repositoryURL = \"https://github.com/appversal/Appstorys_iOS\"; };\n"+
+			"/* End XCRemoteSwiftPackageReference section */\n\n"+
+			"/* Begin XCSwiftPackageProductDependency section */\n"+
+			"\t\tD1 /* AppStorys_iOS */ = {isa = XCSwiftPackageProductDependency; package = R1 /* XCRemoteSwiftPackageReference \"Appstorys_iOS\" */; productName = AppStorys_iOS; };\n"+
+			"/* End XCSwiftPackageProductDependency section */\n\n"+
+			"/* Begin PBXBuildFile section */\n"+
+			"\t\tB1 /* AppStorys_iOS in Frameworks */ = {isa = PBXBuildFile; productRef = D1 /* AppStorys_iOS */; };\n"+
+			"/* End PBXBuildFile section */\n\n"+
+			"/* Begin PBXFrameworksBuildPhase section */\n"+
+			"\t\tF2 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; files = (\n\t\t\t\tB1 /* AppStorys_iOS in Frameworks */,\n\t\t\t); };\n"+
+			"/* End PBXFrameworksBuildPhase section */\n\n/* Begin PBXGroup section */", 1)
 	if ids := PBXTargetsLinkingProduct(withProduct, "AppStorys_iOS"); len(ids) != 0 {
 		t.Errorf("PBXTargetsLinkingProduct() = %v, want nothing: no target lists the product", ids)
 	}
 
-	// The extension (T2) links it; the app (T1) does not.
-	linked := strings.Replace(withProduct, "\t\t\tname = Ext;", "\t\t\tname = Ext;\n\t\t\tpackageProductDependencies = (\n\t\t\t\tD1 /* AppStorys_iOS */,\n\t\t\t);", 1)
+	// The extension (T2) lists it but has no build file for it: referenced, not
+	// linked.
+	listed := strings.Replace(withProduct, "\t\t\tname = Ext;", "\t\t\tname = Ext;\n\t\t\tpackageProductDependencies = (\n\t\t\t\tD1 /* AppStorys_iOS */,\n\t\t\t);", 1)
+	if ids := PBXTargetsLinkingProduct(listed, "AppStorys_iOS"); len(ids) != 0 {
+		t.Errorf("PBXTargetsLinkingProduct() = %v, want nothing: a product dependency with no build file in a frameworks phase is not linked", ids)
+	}
+
+	// The extension (T2) links it — the build file is in its frameworks phase; the
+	// app (T1) does not.
+	linked := strings.Replace(listed, "\t\t\t\tS2 /* Sources */,", "\t\t\t\tS2 /* Sources */,\n\t\t\t\tF2 /* Frameworks */,", 1)
 	ids := PBXTargetsLinkingProduct(linked, "AppStorys_iOS")
 	if len(ids) != 1 || ids[0] != "T2" {
 		t.Errorf("PBXTargetsLinkingProduct() = %v, want [T2] (the extension, not the app)", ids)
@@ -302,22 +319,45 @@ func TestPBXTargetsLinkingProductIsPerTarget(t *testing.T) {
 	if ids := PBXTargetsLinkingProduct(linked, "appstorys_ios"); len(ids) != 1 {
 		t.Errorf("PBXTargetsLinkingProduct() = %v, want the product found case-insensitively", ids)
 	}
+	products := PBXTargetProducts(linked, "T2", "AppStorys_iOS")
+	if len(products) != 1 || products[0].ProductID != "D1" || !products[0].Listed || products[0].BuildFile != "B1" || !products[0].PackageDefined || products[0].Local {
+		t.Errorf("PBXTargetProducts(T2) = %+v, want D1 listed, linked by B1, from the remote R1", products)
+	}
+
+	// The same link with the product's package pointer dangling is not a link.
+	dangling := strings.Replace(linked, "package = R1 /*", "package = GONE /*", 1)
+	if ids := PBXTargetsLinkingProduct(dangling, "AppStorys_iOS"); len(ids) != 0 {
+		t.Errorf("PBXTargetsLinkingProduct() = %v, want nothing: the product's package pointer does not resolve", ids)
+	}
+	if p := PBXTargetProducts(dangling, "T2", "AppStorys_iOS"); len(p) != 1 || p[0].Package != "GONE" || p[0].PackageDefined {
+		t.Errorf("PBXTargetProducts(T2) = %+v, want D1 with the dangling pointer GONE", p)
+	}
 }
 
 // A reference the project already has is reused by id rather than duplicated.
-func TestPBXReferenceIDForFindsTheExistingReference(t *testing.T) {
-	if _, ok := PBXReferenceIDFor(pbxFixture, "Appstorys_iOS"); ok {
-		t.Error("PBXReferenceIDFor() found a reference the fixture does not have")
+func TestPBXRemoteReferenceIDForFindsTheExistingReference(t *testing.T) {
+	if _, ok := PBXRemoteReferenceIDFor(pbxFixture, "Appstorys_iOS"); ok {
+		t.Error("PBXRemoteReferenceIDFor() found a reference the fixture does not have")
 	}
 	withRef := strings.Replace(pbxFixture, "/* Begin PBXGroup section */",
 		"/* Begin XCRemoteSwiftPackageReference section */\n"+
 			"\t\tR1 /* XCRemoteSwiftPackageReference \"Appstorys_iOS\" */ = {isa = XCRemoteSwiftPackageReference; repositoryURL = \"https://github.com/appversal/Appstorys_iOS.git\"; };\n"+
 			"\t\tR2 /* XCLocalSwiftPackageReference \"../iOSSDK-Downgraded-15\" */ = {isa = XCLocalSwiftPackageReference; relativePath = ../iOSSDK-Downgraded-15; };\n"+
 			"/* End XCRemoteSwiftPackageReference section */\n\n/* Begin PBXGroup section */", 1)
-	if id, ok := PBXReferenceIDFor(withRef, "Appstorys_iOS"); !ok || id != "R1" {
-		t.Errorf("PBXReferenceIDFor() = %q, %v; want R1, true (URL without the .git suffix)", id, ok)
+	if id, ok := PBXRemoteReferenceIDFor(withRef, "Appstorys_iOS"); !ok || id != "R1" {
+		t.Errorf("PBXRemoteReferenceIDFor() = %q, %v; want R1, true (URL without the .git suffix)", id, ok)
 	}
-	if id, ok := PBXReferenceIDFor(withRef, "iOSSDK-Downgraded-15"); !ok || id != "R2" {
-		t.Errorf("PBXReferenceIDFor() = %q, %v; want R2, true (a local reference is named by its directory)", id, ok)
+	// A local reference is never matched by its folder name, not even one named
+	// after the SDK: the folder may be missing or hold another package, and only
+	// its manifest can say.
+	if id, ok := PBXRemoteReferenceIDFor(withRef, "iOSSDK-Downgraded-15"); ok {
+		t.Errorf("PBXRemoteReferenceIDFor() = %q, want nothing: R2 is a local reference", id)
+	}
+	localOnly := strings.Replace(pbxFixture, "/* Begin PBXGroup section */",
+		"/* Begin XCLocalSwiftPackageReference section */\n"+
+			"\t\tL1 /* XCLocalSwiftPackageReference \"../Appstorys_iOS\" */ = {isa = XCLocalSwiftPackageReference; relativePath = ../Appstorys_iOS; };\n"+
+			"/* End XCLocalSwiftPackageReference section */\n\n/* Begin PBXGroup section */", 1)
+	if id, ok := PBXRemoteReferenceIDFor(localOnly, "Appstorys_iOS"); ok {
+		t.Errorf("PBXRemoteReferenceIDFor() = %q, want nothing: a folder named after the package is not the package", id)
 	}
 }
