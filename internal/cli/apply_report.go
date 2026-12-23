@@ -135,7 +135,7 @@ func (r applyReport) write(w io.Writer) {
 func finishApply(app *App, command string, changes []suggest.Suggestion, manual []string, version string, build bool) error {
 	r := applyReport{Command: command, Changes: changes, Manual: manual, Version: version}
 	if build {
-		fmt.Fprintln(app.Out, "Building the app for the iOS Simulator (this can take a few minutes on a large app)...")
+		fmt.Fprintln(app.Out, "Building the app for the iOS Simulator with xcodebuild (this can take a few minutes on a large app; Xcode may download the project's Swift packages)...")
 		res := buildIOSApp(app.Root)
 		r.Build = &res
 	}

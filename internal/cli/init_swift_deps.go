@@ -394,7 +394,7 @@ func planPBXPackage(root, src, rel, version string) ([]suggest.Suggestion, strin
 			Anchor:     anchor,
 			Reason:     reason,
 			Confidence: 0.9,
-			Requires:   []string{iosManualSteps},
+			Requires:   []string{iosKeyRequires},
 		})
 	}
 

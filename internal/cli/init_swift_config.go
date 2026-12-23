@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/appversal/appstorys-cli/internal/project"
@@ -61,10 +62,14 @@ type swiftConfigPlan struct {
 }
 
 // planInitSwiftConfig wires the API key's build settings into the app target
-// of each Xcode project, so pasting the key into one file is all that is left.
+// of one Xcode project, so pasting the key into one file is all that is left.
 // It runs only alongside the init call the CLI writes (callWritten): an
 // existing call may read the key some other way, and a custom
 // init.token_expr says the developer has their own wiring.
+//
+// It reads nothing that may hold the key: only project.pbxproj (on the read
+// allowlist) and whether files exist. It never opens an xcconfig or an
+// Info.plist, and never edits one the developer has.
 func planInitSwiftConfig(app *App, callWritten bool) (swiftConfigPlan, error) {
 	var plan swiftConfigPlan
 	if !callWritten || app.Config.Init.TokenExpr != "" {
@@ -74,74 +79,72 @@ func planInitSwiftConfig(app *App, callWritten bool) (swiftConfigPlan, error) {
 	if err != nil || len(rels) == 0 {
 		return plan, err
 	}
-	if keyAlreadyWired(app.Root) {
+	if keyAlreadyWired(app.Root, rels) {
 		return plan, nil
 	}
 
-	for _, rel := range rels {
-		data, err := os.ReadFile(filepath.Join(app.Root, rel))
-		if err != nil {
-			continue
-		}
-		src := string(data)
-		target, ok := project.PBXAppTargetID(src)
-		if !ok {
-			continue
-		}
-		configs := project.PBXTargetBuildConfigs(src, target)
-		if len(configs) == 0 {
-			continue
-		}
-		s, steps := planXcconfigForProject(app.Root, rel, src, target, configs)
-		plan.Suggestions = append(plan.Suggestions, s...)
-		plan.Steps = append(plan.Steps, steps...)
-		if len(s) > 0 && plan.Xcconfig == "" {
-			plan.Xcconfig = path.Join(path.Dir(path.Dir(rel)), iosXcconfigName)
-		}
-		// One project is enough: the init call lives in one app.
-		break
+	wired, others, ok := iosPrimaryProject(app.Root)
+	if !ok {
+		return plan, nil
+	}
+	data, err := os.ReadFile(filepath.Join(app.Root, wired))
+	if err != nil {
+		return plan, nil
+	}
+	src := string(data)
+	target, _ := project.PBXAppTargetID(src)
+	s, steps := planXcconfigForProject(app.Root, wired, src, project.PBXTargetBuildConfigs(src, target))
+	plan.Suggestions = append(plan.Suggestions, s...)
+	plan.Steps = append(plan.Steps, steps...)
+	if len(s) > 0 {
+		plan.Xcconfig = path.Join(path.Dir(path.Dir(wired)), iosXcconfigName)
+	}
+	if len(others) > 0 {
+		// One AppStorys.xcconfig per run — two projects in one folder would
+		// both create it — and the rest are named, not left silent.
+		plan.Steps = append(plan.Steps, fmt.Sprintf(
+			"the key wiring covers %s only — the app targets of %s need %s too if they build the app",
+			path.Dir(wired), strings.Join(others, ", "), iosKeySetting))
 	}
 	return plan, nil
 }
 
-// keyAlreadyWired reports whether the project already defines the key
-// somewhere the CLI can read: an xcconfig, an Info.plist or a project file
-// that names the setting or the plist key. Writing a second definition would
-// leave the developer two places that disagree.
-func keyAlreadyWired(root string) bool {
-	found := false
-	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil || found {
-			return nil
-		}
-		if d.IsDir() {
-			switch d.Name() {
-			case ".git", "node_modules", "Pods", "DerivedData", ".build", "build":
-				return filepath.SkipDir
+// keyAlreadyWired reports whether init has wired the key before, or the
+// developer has wired it in the project file. It looks only at what the CLI
+// may read: whether AppStorys.xcconfig or AppStorys-Info.plist exists beside
+// a .xcodeproj, and project.pbxproj itself. It never opens an xcconfig or an
+// Info.plist — they may hold the key, which the CLI never reads.
+func keyAlreadyWired(root string, rels []string) bool {
+	for _, rel := range rels {
+		projectDir := path.Dir(path.Dir(rel))
+		for _, name := range []string{iosXcconfigName, iosPlistName} {
+			if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(path.Join(projectDir, name)))); err == nil {
+				return true
 			}
-			return nil
 		}
-		switch filepath.Ext(d.Name()) {
-		case ".xcconfig", ".plist", ".pbxproj":
-		default:
-			return nil
-		}
-		data, err := os.ReadFile(p)
+		data, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
-			return nil
+			continue
 		}
-		if strings.Contains(string(data), iosKeySetting) || strings.Contains(string(data), iosPlistKey) {
-			found = true
+		src := string(data)
+		if strings.Contains(src, iosKeySetting) || strings.Contains(src, iosPlistKey) || strings.Contains(src, iosXcconfigName) {
+			return true
 		}
-		return nil
-	})
-	return found
+	}
+	return false
 }
 
 // planXcconfigForProject writes AppStorys.xcconfig beside the .xcodeproj and
-// connects it to the app target's build configurations, plus the
-// INFOPLIST_KEY_ setting that turns it into the plist key.
-func planXcconfigForProject(root, rel, src, target string, configs []string) ([]suggest.Suggestion, []string) {
+// makes it the base configuration of the app target's build configurations,
+// plus AppStorys-Info.plist, which carries the value into the Info.plist Xcode
+// generates.
+//
+// A configuration that already has a base xcconfig — the developer's, or one
+// CocoaPods generates and rewrites on every `pod install` — keeps it: Xcode
+// allows one per configuration, and adding an #include to it would mean
+// opening and editing a file that may hold secrets, or one that is regenerated
+// behind the developer's back. It gets a one-line step instead.
+func planXcconfigForProject(root, rel, src string, configs []string) ([]suggest.Suggestion, []string) {
 	projectDir := path.Dir(path.Dir(rel))
 	xcconfig := path.Join(projectDir, iosXcconfigName)
 	fileRefID := pbxPackageID(rel, "xcconfig-fileref")
@@ -162,43 +165,48 @@ func planXcconfigForProject(root, rel, src, target string, configs []string) ([]
 		})
 	}
 
-	// The file itself — unless one is already there, which keyAlreadyWired
-	// would have caught if it held the setting; a stray empty file is left be.
-	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(xcconfig))); err == nil {
-		return nil, []string{fmt.Sprintf("%s already exists and does not define %s — add `%s = <your key>` to it", xcconfig, iosKeySetting, iosKeySetting)}
-	}
-	add(xcconfig, 0, iosXcconfigContent, "Create "+iosXcconfigName+", where the API key goes", "xcconfig-file")
+	// A file reference has to be insertable before any configuration may
+	// point at one: a base reference to an id the file never defines is a
+	// dangling pointer Xcode drops without a word.
+	refAt, refOK := project.PBXSectionObjectInsertAt(src, "PBXFileReference")
 
 	attached := false
 	for _, cfg := range configs {
 		name, _ := project.PBXObjectAttr(src, cfg, "name")
 		if base, ok := project.PBXObjectAttr(src, cfg, "baseConfigurationReference"); ok && base != "" {
-			// The target already has an xcconfig: include ours from it, so
-			// both apply. #include? does not fail when the file is missing.
-			basePath, ok := project.PBXFilePath(src, rel, base)
-			if !ok {
-				steps = append(steps, fmt.Sprintf("the %s configuration's xcconfig could not be located — add `#include? \"%s\"` to it", name, iosXcconfigName))
-				continue
+			where := "its xcconfig"
+			if p, ok := project.PBXFilePath(src, rel, base); ok {
+				where = p
 			}
-			data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(basePath)))
-			if err != nil {
-				steps = append(steps, fmt.Sprintf("%s (the %s configuration's xcconfig) is not in the repository — add `#include? \"%s\"` to it once it exists", basePath, name, relFrom(path.Dir(basePath), xcconfig)))
-				continue
+			step := fmt.Sprintf("the app target's %s configuration already uses %s — define `%s = <your key>` there (the CLI does not open or edit an xcconfig you have)", name, where, iosKeySetting)
+			if strings.HasPrefix(where, "Pods/") || strings.Contains(where, "/Pods/") {
+				step = fmt.Sprintf("the app target's %s configuration uses %s, which CocoaPods regenerates on every `pod install` — create your own xcconfig that `#include`s it and defines `%s = <your key>`, and make that the base configuration", name, where, iosKeySetting)
 			}
-			if strings.Contains(string(data), iosXcconfigName) {
-				continue
+			steps = append(steps, step)
+			continue
+		}
+		if !refOK {
+			steps = append(steps, fmt.Sprintf("the project file has nowhere the CLI can add %s — set it as the app target's %s base configuration in Xcode", iosXcconfigName, name))
+			continue
+		}
+		if at, ok := project.PBXKeyInsertAt(src, cfg); ok {
+			if !attached {
+				// The file is created only when a configuration will use it: a
+				// key pasted into an xcconfig nothing reads never reaches the
+				// app, and the app would still build.
+				add(xcconfig, 0, iosXcconfigContent, "Create "+iosXcconfigName+", where the API key goes", "xcconfig-file")
 			}
-			snippet := fmt.Sprintf("\n#include? \"%s\"\n", relFrom(path.Dir(basePath), xcconfig))
-			if len(data) > 0 && data[len(data)-1] != '\n' {
-				snippet = "\n" + snippet
-			}
-			add(basePath, len(data), snippet, fmt.Sprintf("Include %s from %s", iosXcconfigName, basePath), "xcconfig-include-"+basePath)
-		} else if at, ok := project.PBXKeyInsertAt(src, cfg); ok {
 			add(rel, at, fmt.Sprintf("\n%sbaseConfigurationReference = %s /* %s */;", project.PBXObjectIndent(src, cfg), fileRefID, iosXcconfigName),
 				fmt.Sprintf("Base the app target's %s configuration on %s", name, iosXcconfigName), "xcconfig-base-"+cfg)
 			attached = true
 		}
+	}
 
+	if !attached {
+		// No configuration takes AppStorys.xcconfig, so nothing is created; the
+		// steps say where the key has to go. Nothing is written either, so the
+		// next run says the same again instead of reading the key as wired.
+		return nil, steps
 	}
 
 	// The plist key. A target with an Info.plist of its own keeps it as it is
@@ -243,7 +251,8 @@ func planXcconfigForProject(root, rel, src, target string, configs []string) ([]
 
 	listFile := func(id, name, fileType, anchor string) {
 		ref := fmt.Sprintf("\t\t%s /* %s */ = {isa = PBXFileReference; lastKnownFileType = %s; path = %s; sourceTree = SOURCE_ROOT; };\n", id, name, fileType, name)
-		if at, ok := project.PBXSectionObjectInsertAt(src, "PBXFileReference"); ok {
+		if refOK {
+			at := refAt
 			if project.PBXHasSection(src, "PBXFileReference") {
 				add(rel, at, ref, "Add "+name+" to the project", anchor)
 			} else {
@@ -268,16 +277,6 @@ func planXcconfigForProject(root, rel, src, target string, configs []string) ([]
 	return out, steps
 }
 
-// relFrom returns target relative to dir, both root-relative and
-// slash-separated.
-func relFrom(dir, target string) string {
-	r, err := filepath.Rel(filepath.FromSlash(dir), filepath.FromSlash(target))
-	if err != nil {
-		return target
-	}
-	return filepath.ToSlash(r)
-}
-
 func containsString(list []string, s string) bool {
 	for _, x := range list {
 		if x == s {
@@ -285,4 +284,34 @@ func containsString(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// iosPrimaryProject picks the Xcode project the CLI wires the key into and
+// --build compiles: the first, in sorted order, whose application target has
+// build configurations. The other projects with an application target are
+// returned too, so a step can name them. Sorting makes the dry run, the
+// --apply that follows and the build agree on one project.
+func iosPrimaryProject(root string) (primary string, others []string, ok bool) {
+	rels, err := project.XcodeprojRels(root)
+	if err != nil {
+		return "", nil, false
+	}
+	sort.Strings(rels)
+	for _, rel := range rels {
+		data, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			continue
+		}
+		src := string(data)
+		target, ok := project.PBXAppTargetID(src)
+		if !ok || len(project.PBXTargetBuildConfigs(src, target)) == 0 {
+			continue
+		}
+		if primary == "" {
+			primary = rel
+		} else {
+			others = append(others, rel)
+		}
+	}
+	return primary, others, primary != ""
 }

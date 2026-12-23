@@ -39,11 +39,14 @@ func buildIOSApp(root string) buildResult {
 	if _, err := exec.LookPath("xcodebuild"); err != nil {
 		return buildResult{Skipped: "xcodebuild is not on PATH (install Xcode)"}
 	}
-	rels, err := project.XcodeprojRels(root)
-	if err != nil || len(rels) == 0 {
-		return buildResult{Skipped: "no Xcode project to build"}
+	// The project init wires the key into, so "Build passed" is about the
+	// project that was changed.
+	primary, _, ok := iosPrimaryProject(root)
+	if !ok {
+		return buildResult{Skipped: "no Xcode project with an application target to build"}
 	}
-	xcodeproj := path.Dir(rels[0])
+	rels := []string{primary}
+	xcodeproj := path.Dir(primary)
 	container := []string{"-project", xcodeproj}
 	// A workspace beside the project (CocoaPods, or the developer's own) is
 	// what Xcode builds from.
@@ -114,19 +117,28 @@ func pickScheme(root string, container []string, pbxprojRel string) (string, err
 	if len(schemes) == 0 {
 		return "", fmt.Errorf("the project has no scheme to build")
 	}
+	appTarget := ""
 	if data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(pbxprojRel))); err == nil {
 		src := string(data)
 		if target, ok := project.PBXAppTargetID(src); ok {
-			if name, ok := project.PBXObjectAttr(src, target, "name"); ok {
-				for _, s := range schemes {
-					if s == name {
-						return s, nil
-					}
-				}
-			}
+			appTarget, _ = project.PBXObjectAttr(src, target, "name")
 		}
 	}
-	return schemes[0], nil
+	return chooseScheme(schemes, appTarget), nil
+}
+
+// chooseScheme prefers the scheme named like the app target, and otherwise the
+// first in sorted order — not xcodebuild's listing order — so two runs on the
+// same project build the same scheme and their results compare.
+func chooseScheme(schemes []string, appTarget string) string {
+	sorted := append([]string(nil), schemes...)
+	sort.Strings(sorted)
+	for _, s := range sorted {
+		if appTarget != "" && s == appTarget {
+			return s
+		}
+	}
+	return sorted[0]
 }
 
 // buildErrors returns the distinct `error:` lines of an xcodebuild log, with

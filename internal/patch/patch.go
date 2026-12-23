@@ -171,8 +171,19 @@ func toolChurn(path string) bool {
 		base = path[i+1:]
 	}
 	switch {
-	case base == "Package.resolved", base == ".DS_Store":
+	case base == ".DS_Store":
 		return true
+	case base == "Package.resolved":
+		// Only the pin file Xcode keeps inside a project or workspace bundle.
+		// A SwiftPM package's own Package.resolved is the developer's lock file,
+		// and a change to it is deliberate work --apply must not mix with its own.
+		dirs := strings.Split(path, "/")
+		for _, d := range dirs[:len(dirs)-1] {
+			if strings.HasSuffix(d, ".xcodeproj") || strings.HasSuffix(d, ".xcworkspace") {
+				return true
+			}
+		}
+		return false
 	case strings.HasSuffix(base, ".xcuserstate"):
 		return true
 	case strings.Contains("/"+path, "/xcuserdata/"):

@@ -142,6 +142,22 @@ func TestGitCleanIgnoresToolChurn(t *testing.T) {
 		t.Fatalf("GitClean() = %v, %v; want clean: only tool churn changed", clean, err)
 	}
 
+	// A folder whose name merely contains ".xcodeproj" is not a project bundle.
+	write("Old.xcodeproj.bak/Package.resolved", "{}")
+	if clean, err := GitClean(dir); err != nil || clean {
+		t.Fatalf("GitClean() = %v, %v; want dirty: Old.xcodeproj.bak is not an Xcode bundle", clean, err)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, "Old.xcodeproj.bak")); err != nil {
+		t.Fatal(err)
+	}
+
+	// A SwiftPM package's own lock file is the developer's: a change to it is
+	// deliberate and must not be mixed with the CLI's edits.
+	write("Package.resolved", `{"pins":[{"identity":"x"}]}`)
+	if clean, err := GitClean(dir); err != nil || clean {
+		t.Fatalf("GitClean() = %v, %v; want dirty: the package's own Package.resolved changed", clean, err)
+	}
+
 	write("App.swift", "let a = 2\n")
 	if clean, err := GitClean(dir); err != nil || clean {
 		t.Fatalf("GitClean() = %v, %v; want dirty: a source file changed", clean, err)

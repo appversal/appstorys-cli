@@ -209,7 +209,7 @@ func iosLinkCheck(app *App, c *StatusCheck, cmd func(string) string) error {
 	switch {
 	case plan.Manual:
 		c.Status = CheckFail
-		c.Reason = "the SDK package is referenced but the app cannot use it: " + plan.ManualWhy
+		c.Reason = "the app cannot use the SDK package yet: " + plan.ManualWhy
 		c.Next = ""
 		c.Manual = "fix the package in Xcode as the reason says, then re-run status"
 	case len(plan.Suggestions) > 0:

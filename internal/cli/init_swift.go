@@ -17,9 +17,9 @@ import (
 //
 // The init call is proposed here, with the `import` of the SDK's module that it
 // needs to compile when the file does not have one; the SDK package is proposed by
-// planInitSwiftDependency, which writes it into project.pbxproj. Token storage
-// (an .xcconfig build setting feeding the Info.plist key) stays manual:
-// Info.plist is never edited by the patch layer.
+// planInitSwiftDependency, which writes it into project.pbxproj, and the API key's
+// wiring by planInitSwiftConfig (AppStorys.xcconfig and AppStorys-Info.plist,
+// without the key's value). An Info.plist the developer has is never edited.
 func planInitSwift(app *App, sites []extract.CallSite) ([]suggest.Suggestion, error) {
 	for _, s := range sites {
 		if s.Kind == "init" {
@@ -67,7 +67,7 @@ func planInitSwift(app *App, sites []extract.CallSite) ([]suggest.Suggestion, er
 			Anchor:     entry.Name,
 			Reason:     fmt.Sprintf("Add the AppStorys init call to %s's init", entry.Name),
 			Confidence: 0.8,
-			Requires:   []string{iosManualSteps},
+			Requires:   []string{iosKeyRequires},
 		}}, imp...), nil
 	}
 
@@ -87,7 +87,7 @@ func planInitSwift(app *App, sites []extract.CallSite) ([]suggest.Suggestion, er
 		Anchor:     entry.Name,
 		Reason:     fmt.Sprintf("%s has no init; adding one to place the AppStorys init call", entry.Name),
 		Confidence: 0.7,
-		Requires:   []string{iosManualSteps},
+		Requires:   []string{iosKeyRequires},
 	}}, imp...), nil
 }
 
@@ -115,15 +115,20 @@ func iosImportSuggestion(tree *sitter.Tree, data []byte, file string) ([]suggest
 		Anchor:     "import-" + m.Import,
 		Reason:     fmt.Sprintf("Import %s, which the init call needs", m.Import),
 		Confidence: 0.9,
-		Requires:   []string{iosManualSteps},
+		Requires:   []string{iosKeyRequires},
 	}}, nil
 }
 
-// iosManualSteps is what the developer has to do by hand: the package, and the
-// API key. The SDK takes the key as an argument (it reads no Info.plist key of
+// iosManualSteps is the key step when init did not wire the key itself — an init
+// call it did not write, or init.token_expr. The SDK takes the key as an argument (it reads no Info.plist key of
 // its own), so the generated call reads a build-time value — the same shape
 // the other platforms use — and the developer supplies it there.
 const iosManualSteps = "map an .xcconfig build setting (or the AppStorysAPIToken Info.plist key directly) to the key the generated call reads — the CLI never chooses, reads or stores it, and never edits Info.plist"
+
+// iosKeyRequires is what every iOS init suggestion still needs from the
+// developer: the key's value, which the CLI never chooses, reads or stores.
+// Where it goes depends on what init could wire, which the report says.
+const iosKeyRequires = "the AppStorys API key — paste it where the init report says (AppStorys.xcconfig when init wired it)"
 
 // iosPasteKeyStep is what is left once init has wired the key's build
 // settings: the key itself.

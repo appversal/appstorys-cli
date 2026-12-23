@@ -50,7 +50,7 @@ Take each check whose `Status` is not `pass`, in the order listed (dependency, t
 
 After every applied change, re-run `appstorys-cli status --format json` before the next fix. Check IDs stay the same, but the `Next` commands can change because byte offsets shift after an edit.
 
-**On iOS, build after every apply.** Add `--build` to every `--apply` (`appstorys-cli init --apply --build`, `appstorys-cli integrate --apply --build`): the CLI compiles the app for the iOS Simulator and ends its report with `Build passed` or `Build FAILED` and the compiler errors, exiting 1 on a failure. A passing `status` does not prove the app compiles. On a failed build, stop: show the developer the errors and the report, and fix or revert before going on. If the report says the build was not run (no macOS or Xcode), tell the developer the app has not been compiled.
+**On iOS, build after every apply.** Add `--build` to every `--apply` (it runs `xcodebuild`, which may download the project's Swift packages — ask the developer once, before the first `--build`, whether that is fine; if they say no, leave it off and tell them the app has not been compiled) (`appstorys-cli init --apply --build`, `appstorys-cli integrate --apply --build`): the CLI compiles the app for the iOS Simulator and ends its report with `Build passed` or `Build FAILED` and the compiler errors, exiting 1 on a failure. A passing `status` does not prove the app compiles. On a failed build, stop: show the developer the errors and the report, and fix or revert before going on. If the report says the build was not run (no macOS or Xcode), tell the developer the app has not been compiled.
 
 Specifics:
 

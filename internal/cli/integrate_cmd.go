@@ -108,7 +108,7 @@ func newIntegrateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&suggestionID, "suggestion", "", "act on exactly one suggestion by ID")
 	cmd.Flags().BoolVar(&showDiff, "diff", false, "show a unified diff for each suggestion")
 	cmd.Flags().BoolVar(&apply, "apply", false, "write the changes (requires a clean git tree)")
-	cmd.Flags().BoolVar(&build, "build", false, "with --apply on iOS: compile the app for the iOS Simulator afterwards and report the result (needs macOS with Xcode)")
+	cmd.Flags().BoolVar(&build, "build", false, "with --apply on iOS: compile the app for the iOS Simulator afterwards and report the result (needs macOS with Xcode; xcodebuild may download the project's Swift packages)")
 	cmd.Flags().StringVar(&format, "format", "table", "output format: table|json")
 
 	cmd.AddCommand(newIntegratePlacementCmd())
