@@ -6,11 +6,11 @@ This document is the feature plan plus a status snapshot from 2026-09-26. **Stat
 
 ## Overview
 
-We will ship one Go binary, `appstorys-cli`, that inventories, validates, registers and suggests AppStorys SDK instrumentation in customer apps on the latest SDK version, plus an agent skill that teaches AI coding agents to integrate the SDK by driving the CLI. The only network call is registering the app's events (and screens) with AppStorys after the developer approves them; nothing else leaves the machine.
+We will ship one Go binary, `appstorys-cli`, that inventories, validates, registers and suggests AppStorys SDK instrumentation in customer apps on the latest SDK version, plus an agent skill that teaches AI coding agents to integrate the SDK by driving the CLI. The only network call to AppStorys is registering the app's events (and screens) after the developer approves them, plus `link` and `status --push` when the developer runs them. The one other opt-in exception is iOS `--build`, which runs `xcodebuild`, and Xcode may download the project's Swift packages from their own URLs.
 
 ## Status
 
-Updated 2026-12-10. All four platforms are built end to end except registration. SwiftUI screens are discovered by shape (a View holding a navigation container or setting `.navigationTitle`), not by following NavigationLink/sheet destinations.
+Updated 2026-12-23. All four platforms are built end to end except registration. SwiftUI screens are discovered by shape (a View holding a navigation container or setting `.navigationTitle`), not by following NavigationLink/sheet destinations.
 
 | | `scan` | `lint` / `validate` | `events list` | `doctor` | `init` | `integrate` |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -260,7 +260,7 @@ The iOS map is generated from the xcframework's `.swiftinterface`, since that re
 
 ## Command surface
 
-Every command runs offline. `events register`, the only planned network call, is not built. `--format json` is supported by `scan`, `lint`, `validate`, `doctor`, `integrate` and `events list`; the schemas are in the exported skill's `reference/output.md`.
+Every command runs offline unless the developer asks otherwise. The exceptions, all opt-in: `link` and `status --push` talk to AppStorys; `init --apply --build` and `integrate --apply --build` run `xcodebuild`, and Xcode may download the project's Swift packages from the URLs the project names (the CLI itself sends nothing, and nothing goes to AppStorys). `events register`, the only planned registration call, is not built. `--format json` is supported by `scan`, `lint`, `validate`, `doctor`, `integrate` and `events list`; the schemas are in the exported skill's `reference/output.md`.
 
 | Command | Purpose | Key flags | Network | Status |
 | --- | --- | --- | --- | --- |
@@ -423,7 +423,7 @@ In the API-token version, init performs auth and takes the token as a parameter.
 | Android | `BuildConfig.APPSTORYS_API_TOKEN` | `buildConfigField` in the app module reading `System.getenv("APPSTORYS_API_TOKEN")` or a Gradle property; the CLI proposes the field and `buildFeatures { buildConfig = true }` as a diff |
 | Flutter | `const String.fromEnvironment('APPSTORYS_API_TOKEN')` | `--dart-define=APPSTORYS_API_TOKEN=...` or `--dart-define-from-file` in their build scripts |
 | React Native | The app's existing config module if one is detected (e.g. `Config.APPSTORYS_API_TOKEN` from `react-native-config`); otherwise a placeholder constant with a `TODO` | Their existing env setup; the CLI never opens `.env` files |
-| iOS | `Bundle.main.object(forInfoDictionaryKey: "AppStorysAPIToken") as? String` | An `.xcconfig` build setting mapped to that Info.plist key; manual steps printed — the package itself is written into `project.pbxproj`, `Info.plist` is not edited. The SDK takes an API key (`initialize(apiKey:userID:)`); the plist key is the app's own way of holding it, not something the SDK reads |
+| iOS | `Bundle.main.object(forInfoDictionaryKey: "AppStorysAPIToken") as? String` | `init` wires it without the value: `AppStorys.xcconfig` (an empty `APPSTORYS_API_TOKEN`) as the app target's base configuration and `AppStorys-Info.plist` as its `INFOPLIST_FILE`; the developer pastes the key into `AppStorys.xcconfig`. A target that already has an xcconfig or an Info.plist of its own gets a one-line step instead — the CLI never opens or edits either. The SDK takes an API key (`initialize(apiKey:userID:)`); the plist key is the app's own way of holding it, not something the SDK reads |
 
 - `init.token_expr` in `.appstorys-cli.yaml` overrides the default with any expression, e.g. the app's own secrets wrapper.
 - The CLI never reads the token's value from project files, environment or build settings. It only checks whether the argument is a string literal (`hardcoded-token` rule) or an expression.
@@ -668,13 +668,17 @@ The CLI reads only source and build files from an allowlist, runs nothing in the
 | Source | `*.kt`, `*.dart`, `*.ts`, `*.tsx`, `*.js`, `*.jsx`, `*.swift`, Android `res/layout/*.xml` | Parsed |
 | Build and config | `build.gradle(.kts)`, `settings.gradle(.kts)`, `libs.versions.toml`, `AndroidManifest.xml`, `pubspec.yaml`, `pubspec.lock`, `package.json`, lockfile, `babel.config.js`, `tsconfig.json`, `Package.swift`, `Package.resolved`, `project.pbxproj` | Parsed; `project.pbxproj` is also written by `init` to add the SDK package |
 | Firebase config | `google-services.json`, `GoogleService-Info.plist` | Existence check only |
-| Never | `.env*`, `local.properties`, keystores, signing configs, `Info.plist` values, build outputs, `node_modules/`, `Pods/`, git history | Not opened |
+| Project files the CLI creates | `AppStorys.xcconfig` (an empty `APPSTORYS_API_TOKEN`) and `AppStorys-Info.plist` (`AppStorysAPIToken = $(APPSTORYS_API_TOKEN)`), written by iOS `init`; their existence is checked, their contents never read back | Created, existence check |
+| Never | `.env*`, `local.properties`, keystores, signing configs, `Info.plist` values, `*.xcconfig` contents, build outputs, `node_modules/`, `Pods/`, git history | Not opened |
+
+Why a project-file writer of its own: the maintained editors for `project.pbxproj` are XcodeProj (Swift) and the `xcodeproj` gem (Ruby). Either would add a Swift toolchain or a Ruby runtime to a CLI that ships as one Go binary for macOS, Linux and Windows, and both rewrite the whole file, which turns a five-line change into a diff the developer cannot review. The CLI's writer is insertion-only: it adds objects and list entries at offsets and never rewrites or reorders what is there.
 
 ### What the CLI outputs or sends
 
 - Output contains event/screen names, positions, tags, property keys and inferred types, file paths and line numbers. Property values and init arguments are never extracted.
-- The only network call is the approved registration payload (see Backend API requirements).
-- No telemetry, update checks, daemons, file watchers or disk caches.
+- The only network call to AppStorys is the approved registration payload (see Backend API requirements), plus `link` and `status --push` when the developer runs them.
+- `--build` (opt-in, iOS) runs `xcodebuild`, which may download the project's Swift packages from their own URLs, and keeps Xcode's build products in the user cache directory (`<cache>/appstorys-cli/DerivedData/<hash of the project path>`) so a second build is incremental. Nothing else is cached.
+- No telemetry, update checks, daemons or file watchers.
 
 ### Config file (`.appstorys-cli.yaml`, committed)
 
@@ -754,7 +758,7 @@ Four phases, about 14–17 engineer-weeks for one developer, ordered by customer
 | 3. Integration help + agent skill | `init`, `integrate` (including `--suggestion`), `skill export`, skill content and generated references | 4–5 wks | Fixtures compile after `--apply`; idempotent re-run; an agent following the skill brings the Android and Flutter fixtures to a clean `doctor` |
 | 4. Deferred | Live verification, codegen from registered catalog | — | Decided after phase 3 |
 
-> **Status:** Phase 0 is done. Phase 1 is done for Android and Flutter, and React Native was built alongside it (its `scan`, `lint` and `events list`). From Phase 2, React Native scanning and `doctor` for all three built platforms are done; iOS and `events register` are not. From Phase 3, `init`, `integrate` (with `--suggestion`) and `skill export` are done for Android, Flutter, React Native and iOS. The exit criteria involving recall, compile checks and an agent evaluation haven't been measured.
+> **Status:** Phase 0 is done. Phase 1 is done for Android and Flutter, and React Native was built alongside it (its `scan`, `lint` and `events list`). From Phase 2, React Native and iOS scanning and `doctor` for all four platforms are done; `events register` is not. From Phase 3, `init`, `integrate` (with `--suggestion`) and `skill export` are done for Android, Flutter, React Native and iOS. The exit criteria involving recall, compile checks and an agent evaluation haven't been measured.
 
 ### Phase 1 task breakdown
 

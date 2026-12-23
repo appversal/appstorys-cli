@@ -174,6 +174,6 @@ func newInitCmd() *cobra.Command {
 	}
 
 	cmd.Flags().BoolVar(&apply, "apply", false, "write the changes (requires a clean git tree)")
-	cmd.Flags().BoolVar(&build, "build", false, "with --apply on iOS: compile the app for the iOS Simulator afterwards and report the result (needs macOS with Xcode)")
+	cmd.Flags().BoolVar(&build, "build", false, "with --apply on iOS: compile the app for the iOS Simulator afterwards and report the result (needs macOS with Xcode; xcodebuild may download the project's Swift packages)")
 	return cmd
 }

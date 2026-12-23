@@ -2,7 +2,7 @@
 
 A command-line tool that finds, checks and fixes AppStorys SDK instrumentation in a mobile app. It reads your source, tells you what's missing or wrong, and can write the fix as a reviewable diff. It also ships an agent skill so an AI coding agent can do the same work by driving the CLI.
 
-It runs on your machine. It makes no network calls unless you run `appstorys-cli link`, and after that only when you ask with `status --push`.
+It runs on your machine. It makes no network calls unless you run `appstorys-cli link`, and after that only when you ask with `status --push`. On iOS, `--apply --build` runs `xcodebuild`, which may download your project's Swift packages; the CLI itself sends nothing.
 
 ## Why
 

@@ -98,3 +98,16 @@ func TestBuildErrorsAreDistinctAndRootRelative(t *testing.T) {
 		t.Errorf("buildErrors() = %q, want the one error, root-relative", got)
 	}
 }
+
+// The scheme built is the app target's when there is one, and otherwise the
+// same one whatever order xcodebuild lists them in.
+func TestChooseSchemeIsDeterministic(t *testing.T) {
+	if got := chooseScheme([]string{"Widgets", "App", "AppTests"}, "App"); got != "App" {
+		t.Errorf("chooseScheme() = %q, want the app target's scheme", got)
+	}
+	a := chooseScheme([]string{"Zeta", "Alpha", "Mid"}, "Missing")
+	b := chooseScheme([]string{"Mid", "Zeta", "Alpha"}, "Missing")
+	if a != "Alpha" || b != "Alpha" {
+		t.Errorf("chooseScheme() = %q / %q, want Alpha in both orders", a, b)
+	}
+}

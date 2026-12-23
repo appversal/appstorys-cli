@@ -324,8 +324,8 @@ struct MyApp: App {
 // status calls the screen untracked and integrate proposes a second call.
 func TestPlanIntegrateSwiftSeesItsOwnCallAfterEndif(t *testing.T) {
 	root := writeFiles(t, map[string]string{
-		"Package.swift": "// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: \"T\")\n",
-		"Sources/T/App.swift": "import SwiftUI\nimport AppStorys_iOS\n\n@main\nstruct MyApp: App {\n  init() {\n    AppStorys.initialize(apiKey: \"k\", userID: \"\")\n  }\n\n  var body: some Scene {\n    WindowGroup {\n      Text(\"x\")\n        .withAppStorysOverlays()\n    }\n  }\n}\n",
+		"Package.swift":                      "// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: \"T\")\n",
+		"Sources/T/App.swift":                "import SwiftUI\nimport AppStorys_iOS\n\n@main\nstruct MyApp: App {\n  init() {\n    AppStorys.initialize(apiKey: \"k\", userID: \"\")\n  }\n\n  var body: some Scene {\n    WindowGroup {\n      Text(\"x\")\n        .withAppStorysOverlays()\n    }\n  }\n}\n",
 		"Sources/T/HapticSettingsView.swift": "import SwiftUI\n\nstruct HapticSettingsView: View {\n  var body: some View {\n    Form {\n      Text(\"x\")\n    }\n    .navigationTitle(\"Haptics\")\n    #if !os(visionOS)\n      .scrollContentBackground(.hidden)\n    #endif\n  }\n}\n",
 	})
 	first := planAndApplySwiftIntegrate(t, root)
