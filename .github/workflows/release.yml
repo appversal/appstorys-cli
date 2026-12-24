@@ -34,19 +34,39 @@ jobs:
           # appversal/scoop-bucket — the default GITHUB_TOKEN above is
           # scoped to this repo only and can't push to either.
           TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
-        # `--entrypoint sh` so lld can be installed before goreleaser runs: the
-        # darwin targets link with LLVM's ld64.lld (see the ldflags comment in
-        # .goreleaser.yaml). The image's cctools ld64 marks __DATA_CONST
-        # SG_READ_ONLY for arm64 only, which made the darwin/amd64 release
-        # unloadable on Intel Macs (BE-246). The entrypoint is exec'd
-        # explicitly so its git/docker setup still runs.
+          # macOS distribution. The Developer ID Application certificate signs
+          # the darwin binaries; the App Store Connect API key notarizes them.
+          # Both are the file, base64-encoded on ONE line:
+          #   macOS:  base64 -i DeveloperIDApplication.p12 | pbcopy
+          #   Linux:  base64 -w0 DeveloperIDApplication.p12
+          # All five are REQUIRED to cut a release: tools/sign-darwin/
+          # release-in-container.sh refuses to publish without them, because a
+          # darwin binary that Gatekeeper refuses is the defect this pipeline
+          # exists to remove. The snapshot workflow runs the container inline and
+          # never calls that script, so it stays green without them.
+          # See tools/sign-darwin/.
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        # `--entrypoint sh` so the tools the build and the signing need can be
+        # installed before goreleaser runs. The whole sequence lives in
+        # tools/sign-darwin/release-in-container.sh (reviewable, and
+        # syntax-checkable) rather than inline here. The entrypoint is called by
+        # that script, not exec'd, because notarization runs after the release.
         run: |
           docker run --rm \
             --entrypoint sh \
             -e CGO_ENABLED=1 \
             -e GITHUB_TOKEN \
             -e TAP_GITHUB_TOKEN \
+            -e MACOS_SIGN_P12 \
+            -e MACOS_SIGN_PASSWORD \
+            -e APPLE_API_KEY_P8 \
+            -e APPLE_API_KEY_ID \
+            -e APPLE_API_ISSUER_ID \
             -v "$PWD":/go/src/github.com/appversal/appstorys-cli \
             -w /go/src/github.com/appversal/appstorys-cli \
             "ghcr.io/goreleaser/goreleaser-cross:${GOLANG_CROSS_VERSION}" \
-            -c 'apt-get update -qq && apt-get install -y -qq lld && exec /entrypoint.sh release --clean'
+            -c 'sh tools/sign-darwin/release-in-container.sh'
