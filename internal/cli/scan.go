@@ -111,6 +111,7 @@ func scanPlatform(app *App, info project.ProjectInfo) ([]extract.CallSite, error
 	if err != nil {
 		return nil, &CLIError{Code: ExitUsageOrConfig, Err: fmt.Errorf("loading %s symbol map: %w", info.Platform, err)}
 	}
+	sm = withConfigSymbols(sm, *app.Config)
 
 	pool, err := parse.NewPool(lang, 0)
 	if err != nil {
@@ -147,7 +148,37 @@ func scanPlatform(app *App, info project.ProjectInfo) ([]extract.CallSite, error
 		}
 		tree.Close()
 	}
+	// A declared helper's own SDK call forwards its parameter: it's the
+	// helper, not an event, once its callers are read through the config.
+	kept := sites[:0]
+	for _, s := range sites {
+		if s.Dynamic && isConfigHelperBody(*app.Config, s) {
+			continue
+		}
+		kept = append(kept, s)
+	}
+	sites = kept
+	if info.Platform == project.Flutter {
+		sites = dropWrapperInternals(sites)
+		if sites, err = resolveFlutterNames(app.Root, files, sites, *app.Config); err != nil {
+			return nil, err
+		}
+	}
 	return sites, nil
+}
+
+// dropWrapperInternals removes the trackScreen call inside the AppStorysScreen
+// that integrate generates: it tracks whatever name a route passes in, so it
+// is dynamic by design, and each use of the wrapper is its own screen site.
+func dropWrapperInternals(sites []extract.CallSite) []extract.CallSite {
+	out := sites[:0]
+	for _, s := range sites {
+		if s.File == flutterWrapperFile && s.Kind == "screen" && s.Dynamic && s.Enclosing == "_AppStorysScreenState.initState" {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // scanAndroidLayoutXML scans one Android layout XML file for

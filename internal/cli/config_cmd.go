@@ -15,7 +15,7 @@ func newConfigCmd() *cobra.Command {
 		Use:   "config",
 		Short: "Manage .appstorys-cli.yaml",
 	}
-	cmd.AddCommand(newConfigInitCmd())
+	cmd.AddCommand(newConfigInitCmd(), newConfigCheckCmd())
 	return cmd
 }
 

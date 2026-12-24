@@ -2,7 +2,7 @@ import 'home_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  AppStorys.initialize(token: const String.fromEnvironment('APPSTORYS_API_TOKEN'));
+  AppStorys.initialize(const String.fromEnvironment('APPSTORYS_APP_ID'), const String.fromEnvironment('APPSTORYS_ACCOUNT_ID'), '');
   runApp(MyApp());
 }
 

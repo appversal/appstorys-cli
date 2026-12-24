@@ -44,8 +44,14 @@ func TestPlanInitFlutterMissing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("planInitFlutter() error = %v", err)
 	}
-	if len(suggestions) != 1 || suggestions[0].File != "lib/main.dart" {
-		t.Fatalf("planInitFlutter() = %+v, want 1 suggestion targeting lib/main.dart", suggestions)
+	// The import and the call, both in lib/main.dart.
+	if len(suggestions) != 2 {
+		t.Fatalf("planInitFlutter() = %+v, want 2 suggestions (import + call)", suggestions)
+	}
+	for _, s := range suggestions {
+		if s.File != "lib/main.dart" || s.Kind != "init" {
+			t.Errorf("suggestion = %+v, want an init suggestion targeting lib/main.dart", s)
+		}
 	}
 }
 

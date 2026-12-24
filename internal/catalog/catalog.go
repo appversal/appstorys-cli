@@ -5,6 +5,7 @@
 package catalog
 
 import (
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -20,6 +21,17 @@ type Item struct {
 	Platforms  []project.Platform
 	CallSites  int
 	Properties map[string]extract.PropType
+	// Resolved lists how non-literal call sites' names were determined
+	// (`ShopEvents.checkout`, `Analytics.log`); empty when every call
+	// site is a literal.
+	Resolved []string `json:",omitempty"`
+	// Reserved marks a name the SDK uses for its own events: a custom event
+	// with it is sent, but counted together with the SDK's own.
+	Reserved bool `json:",omitempty"`
+	// Unresolved marks the entry for call sites whose name the source
+	// doesn't determine (Name is empty); At lists them as file:line.
+	Unresolved bool     `json:",omitempty"`
+	At         []string `json:",omitempty"`
 }
 
 // Catalog is the built events/screens/positions catalog.
@@ -59,8 +71,18 @@ func Build(sites []extract.CallSite) Catalog {
 			it.Properties = map[string]extract.PropType{}
 		}
 		for k, v := range props {
-			if _, ok := it.Properties[k]; !ok {
+			old, ok := it.Properties[k]
+			if !ok {
 				it.Properties[k] = v
+				continue
+			}
+			// The same property sent with different types: keep every type,
+			// so the conflict lint reports shows in the catalog too.
+			types := strings.Split(string(old), "|")
+			if !slices.Contains(types, string(v)) {
+				types = append(types, string(v))
+				slices.Sort(types)
+				it.Properties[k] = extract.PropType(strings.Join(types, "|"))
 			}
 		}
 	}
@@ -93,6 +115,9 @@ func Build(sites []extract.CallSite) Catalog {
 			it.CallSites++
 			addPlatform(it, s.Platform)
 			mergeProps(it, s.Properties)
+			if s.ResolvedFrom != "" && !slices.Contains(it.Resolved, s.ResolvedFrom) {
+				it.Resolved = append(it.Resolved, s.ResolvedFrom)
+			}
 
 		case "screen":
 			if s.Dynamic || s.Name == "" {
@@ -130,4 +155,29 @@ func sortedValues(m map[string]*Item) []Item {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// MarkReserved flags events whose name the SDK reserves for its own events.
+func (c *Catalog) MarkReserved(reserved func(name string, platforms []project.Platform) bool) {
+	for i := range c.Events {
+		c.Events[i].Reserved = reserved(c.Events[i].Name, c.Events[i].Platforms)
+	}
+}
+
+// Unresolved returns one entry per kind ("event", "screen") for the call
+// sites whose name the source doesn't determine, so a catalog never reads as
+// complete when it isn't. ok is false when there are none of that kind.
+func (c Catalog) Unresolved(kind string) (Item, bool) {
+	it := Item{Kind: kind, Unresolved: true}
+	for _, s := range c.Dynamic {
+		if s.Kind != kind {
+			continue
+		}
+		it.CallSites++
+		if !slices.Contains(it.Platforms, s.Platform) {
+			it.Platforms = append(it.Platforms, s.Platform)
+		}
+		it.At = append(it.At, fmt.Sprintf("%s:%d", s.File, s.Line))
+	}
+	return it, it.CallSites > 0
 }

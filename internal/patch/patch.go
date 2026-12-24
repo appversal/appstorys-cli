@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -99,6 +100,55 @@ func Render(edit Edit, original []byte) string {
 		fmt.Fprintf(&b, "+%s\n", l)
 	}
 	for i := idx + 1; i < endCtx; i++ {
+		fmt.Fprintf(&b, " %s\n", origLines[i])
+	}
+	return b.String()
+}
+
+// RenderMany renders several insertions into the same existing file as one
+// hunk: the lines they touch, before and after all of them are applied. It is
+// for insertions that only make sense together, such as the two halves of a
+// wrap, which rendered one at a time each show a line that does not parse.
+func RenderMany(file string, edits []Edit, original []byte) string {
+	if len(edits) == 1 {
+		return Render(edits[0], original)
+	}
+	sorted := append([]Edit(nil), edits...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].InsertAt > sorted[j].InsertAt })
+	updated := original
+	added := 0
+	for _, e := range sorted {
+		updated = Insert(updated, e.InsertAt, e.Snippet)
+		added += strings.Count(e.Snippet, "\n")
+	}
+	first, last := len(original), 0
+	for _, e := range edits {
+		at := max(0, min(e.InsertAt, len(original)))
+		first, last = min(first, at), max(last, at)
+	}
+	firstLine := bytes.Count(original[:first], []byte("\n"))
+	lastLine := bytes.Count(original[:last], []byte("\n"))
+
+	origLines := strings.Split(string(original), "\n")
+	newLines := strings.Split(string(updated), "\n")
+	const context = 2
+	startCtx := max(0, firstLine-context)
+	endCtx := min(len(origLines), lastLine+1+context)
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "--- a/%s\n", file)
+	fmt.Fprintf(&b, "+++ b/%s\n", file)
+	fmt.Fprintf(&b, "@@ -%d,%d +%d,%d @@\n", startCtx+1, endCtx-startCtx, startCtx+1, endCtx-startCtx+added)
+	for i := startCtx; i < firstLine; i++ {
+		fmt.Fprintf(&b, " %s\n", origLines[i])
+	}
+	for i := firstLine; i <= lastLine; i++ {
+		fmt.Fprintf(&b, "-%s\n", origLines[i])
+	}
+	for i := firstLine; i <= lastLine+added; i++ {
+		fmt.Fprintf(&b, "+%s\n", newLines[i])
+	}
+	for i := lastLine + 1; i < endCtx; i++ {
 		fmt.Fprintf(&b, " %s\n", origLines[i])
 	}
 	return b.String()

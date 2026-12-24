@@ -9,6 +9,8 @@ import (
 
 	"github.com/appversal/appstorys-cli/internal/catalog"
 	"github.com/appversal/appstorys-cli/internal/output"
+	"github.com/appversal/appstorys-cli/internal/project"
+	"github.com/appversal/appstorys-cli/internal/symbols"
 )
 
 func newEventsCmd() *cobra.Command {
@@ -44,6 +46,26 @@ func newEventsListCmd() *cobra.Command {
 				return err
 			}
 			c := catalog.Build(sites)
+			reserved := map[project.Platform]map[string]bool{}
+			for _, s := range sites {
+				if _, ok := reserved[s.Platform]; ok {
+					continue
+				}
+				reserved[s.Platform] = map[string]bool{}
+				if m, err := symbols.LoadPlatform(string(s.Platform)); err == nil {
+					for _, r := range m.ReservedEvents {
+						reserved[s.Platform][r] = true
+					}
+				}
+			}
+			c.MarkReserved(func(name string, platforms []project.Platform) bool {
+				for _, p := range platforms {
+					if reserved[p][name] {
+						return true
+					}
+				}
+				return false
+			})
 
 			switch format {
 			case "json":
@@ -63,12 +85,21 @@ func newEventsListCmd() *cobra.Command {
 	return cmd
 }
 
+// selectCatalog is the JSON for --only. Events and screens end with an
+// Unresolved entry (no name; its At lists the call sites) when some call
+// sites' names aren't determined by the source: skip it to read names only.
 func selectCatalog(c catalog.Catalog, only string) any {
+	withUnresolved := func(items []catalog.Item, kind string) []catalog.Item {
+		if u, ok := c.Unresolved(kind); ok {
+			return append(append([]catalog.Item{}, items...), u)
+		}
+		return items
+	}
 	switch only {
 	case "events":
-		return c.Events
+		return withUnresolved(c.Events, "event")
 	case "screens":
-		return c.Screens
+		return withUnresolved(c.Screens, "screen")
 	case "positions":
 		return c.Positions
 	default:
@@ -97,23 +128,39 @@ func catalogRows(items []catalog.Item) [][]string {
 			}
 			props = strings.Join(propParts, ",")
 		}
-		rows = append(rows, []string{it.Kind, it.Name, strings.Join(platforms, ","), fmt.Sprintf("%d", it.CallSites), props})
+		name := it.Name
+		switch {
+		case it.Unresolved:
+			name = "(unresolved)"
+			props = "at " + strings.Join(it.At, ", ")
+		case it.Reserved:
+			name += " (reserved)"
+		}
+		rows = append(rows, []string{it.Kind, name, strings.Join(platforms, ","), fmt.Sprintf("%d", it.CallSites), props})
 	}
 	return rows
 }
 
 func writeCatalogTable(w io.Writer, c catalog.Catalog, only string, writer func(w io.Writer, headers []string, rows [][]string) error) error {
 	var rows [][]string
+	events := c.Events
+	if u, ok := c.Unresolved("event"); ok {
+		events = append(append([]catalog.Item{}, events...), u)
+	}
+	screens := c.Screens
+	if u, ok := c.Unresolved("screen"); ok {
+		screens = append(append([]catalog.Item{}, screens...), u)
+	}
 	switch only {
 	case "events":
-		rows = catalogRows(c.Events)
+		rows = catalogRows(events)
 	case "screens":
-		rows = catalogRows(c.Screens)
+		rows = catalogRows(screens)
 	case "positions":
 		rows = catalogRows(c.Positions)
 	default:
-		rows = append(rows, catalogRows(c.Events)...)
-		rows = append(rows, catalogRows(c.Screens)...)
+		rows = append(rows, catalogRows(events)...)
+		rows = append(rows, catalogRows(screens)...)
 		rows = append(rows, catalogRows(c.Positions)...)
 	}
 	return writer(w, catalogHeaders, rows)

@@ -142,7 +142,7 @@ func statusPlatform(app *App, info project.ProjectInfo) ([]StatusCheck, []extrac
 	}
 	checks = append(checks, depCheck)
 	checks = append(checks, initChecks(sites, doctor, cmd)...)
-	checks = append(checks, screenChecks(info.Platform, doctor, suggestions, cmd, skippedNonAppFiles(app, info))...)
+	checks = append(checks, screenChecks(info.Platform, doctor, suggestions, cmd, skippedNonAppFiles(app, info), unparsedFiles(app, info))...)
 	checks = append(checks, lintChecks(rules.Run(sites, sm, app.Config.Rules))...)
 	for i := range checks {
 		checks[i].Platform = platform
@@ -323,7 +323,7 @@ func skippedNonAppFiles(app *App, info project.ProjectInfo) int {
 // overlay host, and points each failure at the integrate suggestion that
 // fixes it when there is one. Suggestions are matched to screens by file,
 // the same granularity doctor and integrate use.
-func screenChecks(p project.Platform, doctor []DoctorResult, suggestions []suggest.Suggestion, cmd func(string) string, skippedNonAppFiles int) []StatusCheck {
+func screenChecks(p project.Platform, doctor []DoctorResult, suggestions []suggest.Suggestion, cmd func(string) string, skippedNonAppFiles, unparsed int) []StatusCheck {
 	discovered := StatusCheck{ID: "screens.discovered", Title: "Screens found to check"}
 	n := 0
 	for _, r := range doctor {
@@ -332,8 +332,11 @@ func screenChecks(p project.Platform, doctor []DoctorResult, suggestions []sugge
 		}
 	}
 	skippedNote := ""
+	if p == project.Flutter && unparsed > 0 {
+		skippedNote += fmt.Sprintf("; %d Dart file(s) use syntax the CLI's parser can't read yet (newer language features such as primary constructors), so screens and calls in them may be missing: wrap those screens in AppStorysScreen by hand (copy lib/appstorys_screen.dart from an integrate run), which doctor and status count wherever it is", unparsed)
+	}
 	if skippedNonAppFiles > 0 {
-		skippedNote = fmt.Sprintf("; %d Swift file(s) outside the app target (extensions, frameworks, test bundles, local Swift packages) weren't checked — calls written there would not compile", skippedNonAppFiles)
+		skippedNote += fmt.Sprintf("; %d Swift file(s) outside the app target (extensions, frameworks, test bundles, local Swift packages) weren't checked — calls written there would not compile", skippedNonAppFiles)
 	}
 	if n == 0 {
 		// Zero screens must not read as "every screen passes".
@@ -370,7 +373,7 @@ func screenChecks(p project.Platform, doctor []DoctorResult, suggestions []sugge
 		case "", "-":
 			tracked.Status = CheckFail
 			tracked.Reason = "no screen-tracking call in " + file
-			tracked.Next, tracked.Manual = fixFor(suggestions, file, []string{"screen"}, cmd)
+			tracked.Next, tracked.Manual = fixFor(suggestions, file, []string{"screen"}, cmd, r.Screen)
 		case "<dynamic>":
 			tracked.Status = CheckWarn
 			tracked.Reason = "tracked with a non-literal name; campaigns target exact names, so confirm the runtime value matches the dashboard"
@@ -387,8 +390,8 @@ func screenChecks(p project.Platform, doctor []DoctorResult, suggestions []sugge
 				// <AppStorys.Screen> is both the screen call and the overlay host.
 				kinds = append(kinds, "screen")
 			}
-			overlay.Next, overlay.Manual = fixFor(suggestions, file, kinds, cmd)
-		case "root":
+			overlay.Next, overlay.Manual = fixFor(suggestions, file, kinds, cmd, r.Screen)
+		case "root", "wrapper":
 			overlay.Status = CheckPass
 		default:
 			overlay.Status, overlay.Reason = CheckUnknown, "doctor couldn't tell whether an overlay host is present"
@@ -403,7 +406,7 @@ func screenDiscoveryScope(p project.Platform) string {
 	case project.Android:
 		return "Activities in AndroidManifest.xml"
 	case project.Flutter:
-		return "MaterialApp(routes:) and go_router routes"
+		return "MaterialApp(routes:), go_router routes and AppStorysScreen uses"
 	case project.ReactNative:
 		return "React Navigation screens (JSX and static API)"
 	case project.IOS:
@@ -415,10 +418,14 @@ func screenDiscoveryScope(p project.Platform) string {
 
 // fixFor returns the command previewing the integrate suggestion for
 // file, or manual instructions when integrate has none.
-func fixFor(suggestions []suggest.Suggestion, file string, kinds []string, cmd func(string) string) (next, manual string) {
+func fixFor(suggestions []suggest.Suggestion, file string, kinds []string, cmd func(string) string, screen ...string) (next, manual string) {
 	for _, kind := range kinds {
 		for _, s := range suggestions {
-			if s.File == file && s.Kind == kind {
+			// A Flutter stateless screen is fixed in its route's file, by
+			// wrapping what the route returns.
+			wraps := len(screen) > 0 && strings.HasPrefix(s.Anchor, wrapAnchorPrefix) && strings.HasSuffix(s.Anchor, ":"+screen[0]+"@"+file)
+			// The wrap both tracks the screen and hosts its overlays.
+			if wraps || (s.File == file && s.Kind == kind) {
 				return cmd("integrate --suggestion " + s.ID + " --diff"),
 					"review the diff, then run the same command with --apply instead of --diff"
 			}
@@ -484,4 +491,16 @@ func uniqueCheckIDs(checks []StatusCheck) []StatusCheck {
 		}
 	}
 	return checks
+}
+
+// unparsedFiles counts the Flutter files the parser couldn't fully read.
+func unparsedFiles(app *App, info project.ProjectInfo) int {
+	if info.Platform != project.Flutter {
+		return 0
+	}
+	inv, err := flutterInventoryFor(app)
+	if err != nil {
+		return 0
+	}
+	return len(inv.Unparsed)
 }

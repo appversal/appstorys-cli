@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"github.com/appversal/appstorys-cli/internal/suggest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,7 +78,8 @@ func TestStatusFailingScreenPointsAtSuggestion(t *testing.T) {
 	wantStatus(t, r, "init.location", CheckPass)
 	wantStatus(t, r, "screen.tracked:HomeScreen", CheckPass)
 	c := wantStatus(t, r, "screen.tracked:SettingsScreen", CheckFail)
-	want := "appstorys-cli integrate --suggestion f52da200e240 --diff --root " + root
+	// SettingsScreen (stateful, no Stack) is fixed by wrapping its route.
+	want := "appstorys-cli integrate --suggestion " + suggest.StableID("screen", "lib/main.dart", "wrap-open-/settings-SettingsScreen") + " --diff --root " + root
 	if c.Next != want {
 		t.Errorf("Next = %q, want %q", c.Next, want)
 	}

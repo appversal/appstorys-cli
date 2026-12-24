@@ -4,11 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/appversal/appstorys-cli/internal/lang/dart"
 	"github.com/appversal/appstorys-cli/internal/parse"
 	"github.com/appversal/appstorys-cli/internal/project"
+	"github.com/appversal/appstorys-cli/internal/suggest"
 )
 
 func TestPlanIntegrateFlutterRoutesApp(t *testing.T) {
@@ -27,16 +29,11 @@ func TestPlanIntegrateFlutterRoutesApp(t *testing.T) {
 		t.Fatalf("planIntegrateFlutter() error = %v", err)
 	}
 
-	// SettingsScreen is untracked (screen suggestion) but has no Stack
-	// at all, so no overlay-host suggestion should be generated for it
-	// ("diff only, never auto-apply" — skipped entirely, not guessed).
-	if len(suggestions) != 1 {
-		t.Fatalf("suggestions = %+v, want exactly 1 (screen tracking only)", suggestions)
-	}
-	s := suggestions[0]
-	if s.Kind != "screen" || s.File != "lib/settings_screen.dart" {
-		t.Errorf("suggestion = %+v, want a screen suggestion for lib/settings_screen.dart", s)
-	}
+	// SettingsScreen is a StatefulWidget with no Stack: tracking it in
+	// initState would leave it without an overlay host for good, so its route
+	// is wrapped in AppStorysScreen instead (the wrapper, the wrap and its
+	// import), and settings_screen.dart itself is not edited.
+	assertWrapsRoute(t, suggestions, "lib/main.dart", "SettingsScreen", "lib/settings_screen.dart")
 
 	// HomeScreen is already fully tracked; must not get a suggestion.
 	for _, s := range suggestions {
@@ -61,8 +58,13 @@ func TestPlanIntegrateFlutterOverlayHost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("planIntegrateFlutter() error = %v", err)
 	}
-	if len(suggestions) != 1 || suggestions[0].Kind != "overlay-host" {
-		t.Fatalf("suggestions = %+v, want exactly 1 overlay-host suggestion", suggestions)
+	if len(suggestions) != 2 {
+		t.Fatalf("suggestions = %+v, want exactly 2 (overlay host + its import)", suggestions)
+	}
+	for _, s := range suggestions {
+		if s.Kind != "overlay-host" {
+			t.Errorf("suggestion = %+v, want kind overlay-host", s)
+		}
 	}
 }
 
@@ -137,5 +139,29 @@ func TestPlanIntegrateFlutterApplyStaysValid(t *testing.T) {
 				t.Errorf("planIntegrateFlutter() after apply = %+v, want none (idempotent)", again)
 			}
 		})
+	}
+}
+
+// assertWrapsRoute checks that suggestions wrap widget's route in routeFile in
+// AppStorysScreen, create the wrapper, and leave screenFile alone.
+func assertWrapsRoute(t *testing.T, suggestions []suggest.Suggestion, routeFile, widget, screenFile string) {
+	t.Helper()
+	var wrapper, open, close, imp bool
+	for _, s := range suggestions {
+		switch {
+		case s.File == screenFile:
+			t.Errorf("suggestion edits %s: %+v", screenFile, s)
+		case s.File == flutterWrapperFile:
+			wrapper = true
+		case s.File == routeFile && strings.HasPrefix(s.Snippet, "AppStorysScreen(name: ") && strings.HasSuffix(s.Anchor, ":"+widget+"@"+screenFile):
+			open = true
+		case s.File == routeFile && s.Snippet == ")" && strings.HasSuffix(s.Anchor, ":"+widget+"@"+screenFile):
+			close = true
+		case s.File == routeFile && strings.Contains(s.Snippet, "/appstorys_screen.dart';"):
+			imp = true
+		}
+	}
+	if !wrapper || !open || !close || !imp {
+		t.Errorf("wrapper=%v open=%v close=%v import=%v, want all for %s; suggestions = %+v", wrapper, open, close, imp, widget, suggestions)
 	}
 }

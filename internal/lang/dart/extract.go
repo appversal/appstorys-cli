@@ -24,6 +24,9 @@ func Extract(tree *sitter.Tree, src []byte) []extract.CallExpr {
 	var walk func(n *sitter.Node)
 	walk = func(n *sitter.Node) {
 		scanForCalls(n, src, &calls)
+		if call, ok := constObjectCall(n, src); ok {
+			calls = append(calls, call)
+		}
 		for i := range n.ChildCount() {
 			walk(n.Child(i))
 		}
@@ -90,6 +93,25 @@ loop:
 	}, true
 }
 
+// constObjectCall reads `const Widget(...)` / `new Widget(...)`, which the
+// grammar keeps as one node rather than an identifier and a selector.
+func constObjectCall(n *sitter.Node, src []byte) (extract.CallExpr, bool) {
+	if n.Kind() != "const_object_expression" && n.Kind() != "new_expression" {
+		return extract.CallExpr{}, false
+	}
+	t := findChildKind(n, "type_identifier")
+	args := findChildKind(n, "arguments")
+	if t == nil || args == nil {
+		return extract.CallExpr{}, false
+	}
+	return extract.CallExpr{
+		Parts:     []string{t.Utf8Text(src)},
+		Args:      resolveArgs(args, src),
+		Node:      t,
+		Enclosing: enclosingName(t, src),
+	}, true
+}
+
 func resolveArgs(n *sitter.Node, src []byte) []extract.Arg {
 	var args []extract.Arg
 	for _, a := range namedChildren(n) {
@@ -102,18 +124,21 @@ func resolveArgs(n *sitter.Node, src []byte) []extract.Arg {
 			// regardless of count instead of requiring exactly one and
 			// silently dropping call-shaped arguments.
 			if named := namedChildren(a); len(named) >= 1 {
-				args = append(args, extract.Arg{Node: named[0]})
+				args = append(args, extract.Arg{Node: named[0], Text: spanText(named, src)})
 			}
 		case "named_argument":
+			// A value that is itself a call (`child: MyCart()`) is an
+			// identifier and a selector, two named children after the label,
+			// as for positional arguments: take the leading node.
 			named := namedChildren(a)
-			if len(named) != 2 || named[0].Kind() != "label" {
+			if len(named) < 2 || named[0].Kind() != "label" {
 				continue
 			}
 			labelName := namedChildren(named[0])
 			if len(labelName) != 1 {
 				continue
 			}
-			args = append(args, extract.Arg{Name: labelName[0].Utf8Text(src), Node: named[1]})
+			args = append(args, extract.Arg{Name: labelName[0].Utf8Text(src), Node: named[1], Text: spanText(named[1:], src)})
 		}
 	}
 	return args
@@ -245,4 +270,13 @@ func (lr LiteralReader) ListLiteral(n *sitter.Node, src []byte) []string {
 		items = append(items, text)
 	}
 	return items
+}
+
+// spanText is the source text from the first node's start to the last's end:
+// a value such as `ShopEvents.checkout` is an identifier and a selector.
+func spanText(nodes []*sitter.Node, src []byte) string {
+	if len(nodes) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(string(src[nodes[0].StartByte():nodes[len(nodes)-1].EndByte()]))
 }
