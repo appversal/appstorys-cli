@@ -8,6 +8,7 @@ package symbols
 type Map struct {
 	Platform           string   `yaml:"platform"`
 	SDKVersion         string   `yaml:"sdk_version"`
+	AlsoSupported      []string `yaml:"also_supported"`
 	Import             string   `yaml:"import"`
 	Receivers          []string `yaml:"receivers"`
 	Symbols            []Symbol `yaml:"symbols"`

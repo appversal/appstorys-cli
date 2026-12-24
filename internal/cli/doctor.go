@@ -17,13 +17,15 @@ import (
 // DoctorResult is one row of `doctor`'s CHECK/SCREEN/FILE:LINE/TRACKED
 // AS/OVERLAY/STATUS table, per the spec's F6 output.
 type DoctorResult struct {
-	Check     string // "init" | "screen"
+	Check     string // "init" | "screen"; on React Native also "sdk-import" | "init-arguments" | "requirements", for failures only, and "unused-screens"
 	Screen    string // "-" for the init check
 	File      string
 	Line      int
 	TrackedAs string // literal screen name, "<dynamic>", or "-"
 	Overlay   string // "root" | "missing" | "-"
-	Status    string // "pass" | "fail: <reason>" | "warn: heuristic: <reason>"
+	Status    string // "pass" | "fail: <reason>" | "warn: heuristic: <reason>" | "info: <reason>"
+	// Note says why integrate can't make this screen's edit, when it can't.
+	Note string `json:",omitempty"`
 }
 
 // doctorAndroid runs the spec's F6 checks for Android: init at the

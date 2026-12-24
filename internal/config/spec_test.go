@@ -88,3 +88,34 @@ func TestTemplateIsANoOp(t *testing.T) {
 		t.Errorf("the template sets values: %+v", cfg)
 	}
 }
+
+// React Native entries: a property of an object argument, and route tables.
+func TestLoadReactNativeSpec(t *testing.T) {
+	dir := t.TempDir()
+	writeRepoConfig(t, dir, `version: 1
+screens:
+  route_helpers:
+    - {call: addScreen, widget_arg: 0.component, name_arg: 0.name}
+  route_tables:
+    - {object: routeScreens, component_key: Component}
+wrappers:
+  - {name: trackEvent, name_arg: 0.action}
+`)
+	cfg, err := Load(LoadOptions{Root: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := cfg.Wrappers[0].NameArg
+	if w.Position == nil || *w.Position != 0 || w.Path != "action" {
+		t.Errorf("name_arg = %+v, want position 0, path action", w)
+	}
+	if out, err := w.MarshalYAML(); err != nil || out != "0.action" {
+		t.Errorf("MarshalYAML() = %v, %v, want 0.action back", out, err)
+	}
+	if h := cfg.Screens.RouteHelpers[0]; h.WidgetArg.Path != "component" || h.NameArg == nil || h.NameArg.Path != "name" {
+		t.Errorf("route_helpers = %+v", h)
+	}
+	if tb := cfg.Screens.RouteTables; len(tb) != 1 || tb[0].Object != "routeScreens" || tb[0].ComponentKey != "Component" {
+		t.Errorf("route_tables = %+v", tb)
+	}
+}

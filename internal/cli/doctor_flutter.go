@@ -243,8 +243,8 @@ type flutterInventory struct {
 	// MainCalls lists, per entry file, the calls main() makes, anywhere in
 	// its body ("bootstrap", "AppBootstrap.run").
 	MainCalls map[string][]string
-	// Unparsed lists the files with syntax the parser can't read (newer
-	// language features such as primary constructors): screens and calls in
+	// Unparsed lists the files with syntax the parser can't read (a
+	// syntax error, or a language feature newer than Dart 3.13): screens and calls in
 	// them may be missed.
 	Unparsed []string
 }

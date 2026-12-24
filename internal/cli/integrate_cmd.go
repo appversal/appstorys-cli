@@ -134,8 +134,9 @@ func newIntegrateCmd() *cobra.Command {
 	return cmd
 }
 
-// withWrapperSetup adds, to a selection holding a Flutter route wrap, what the
-// wrap needs to compile: creating AppStorysScreen and importing it into the
+// withWrapperSetup adds, to a selection holding a React Native screen wrap, the
+// SDK import its file is missing, and to one holding a Flutter route wrap, what
+// that needs to compile: creating AppStorysScreen and importing it into the
 // wrapped route's file, when those are still pending.
 func withWrapperSetup(all, selected []suggest.Suggestion) []suggest.Suggestion {
 	files := map[string]bool{}
@@ -144,7 +145,13 @@ func withWrapperSetup(all, selected []suggest.Suggestion) []suggest.Suggestion {
 			files[s.File] = true
 		}
 	}
-	if len(files) == 0 {
+	rnFiles := map[string]bool{}
+	for _, s := range selected {
+		if s.Kind == "screen" && rnSourceExt.MatchString(s.File) {
+			rnFiles[s.File] = true
+		}
+	}
+	if len(files) == 0 && len(rnFiles) == 0 {
 		return selected
 	}
 	picked := map[string]bool{}
@@ -158,7 +165,10 @@ func withWrapperSetup(all, selected []suggest.Suggestion) []suggest.Suggestion {
 		}
 		wrapperFile := s.Anchor == flutterWrapperAnchor
 		wrapperImport := files[s.File] && strings.HasPrefix(s.Anchor, "import-") && strings.HasSuffix(s.Anchor, "/"+strings.TrimPrefix(flutterWrapperFile, "lib/"))
-		if wrapperFile || wrapperImport {
+		if len(files) == 0 {
+			wrapperFile = false
+		}
+		if wrapperFile || wrapperImport || (rnFiles[s.File] && s.Anchor == rnImportAnchor) {
 			out = append(out, s)
 		}
 	}

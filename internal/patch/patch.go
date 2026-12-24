@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -105,51 +106,74 @@ func Render(edit Edit, original []byte) string {
 	return b.String()
 }
 
-// RenderMany renders several insertions into the same existing file as one
-// hunk: the lines they touch, before and after all of them are applied. It is
-// for insertions that only make sense together, such as the two halves of a
+// RenderMany renders several insertions into the same existing file as one diff:
+// a hunk for each place they touch, before and after all of them are applied. It
+// is for insertions that only make sense together, such as the two halves of a
 // wrap, which rendered one at a time each show a line that does not parse.
 func RenderMany(file string, edits []Edit, original []byte) string {
 	if len(edits) == 1 {
 		return Render(edits[0], original)
 	}
-	sorted := append([]Edit(nil), edits...)
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].InsertAt > sorted[j].InsertAt })
-	updated := original
-	added := 0
-	for _, e := range sorted {
-		updated = Insert(updated, e.InsertAt, e.Snippet)
-		added += strings.Count(e.Snippet, "\n")
+	origLines := strings.Split(string(original), "\n")
+	starts := make([]int, len(origLines))
+	for i := 1; i < len(origLines); i++ {
+		starts[i] = starts[i-1] + len(origLines[i-1]) + 1
 	}
-	first, last := len(original), 0
+	byLine := map[int][]Edit{}
+	var touched []int
 	for _, e := range edits {
 		at := max(0, min(e.InsertAt, len(original)))
-		first, last = min(first, at), max(last, at)
+		l := bytes.Count(original[:at], []byte("\n"))
+		if len(byLine[l]) == 0 {
+			touched = append(touched, l)
+		}
+		e.InsertAt = at - starts[l]
+		byLine[l] = append(byLine[l], e)
 	}
-	firstLine := bytes.Count(original[:first], []byte("\n"))
-	lastLine := bytes.Count(original[:last], []byte("\n"))
-
-	origLines := strings.Split(string(original), "\n")
-	newLines := strings.Split(string(updated), "\n")
-	const context = 2
-	startCtx := max(0, firstLine-context)
-	endCtx := min(len(origLines), lastLine+1+context)
+	sort.Ints(touched)
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "--- a/%s\n", file)
-	fmt.Fprintf(&b, "+++ b/%s\n", file)
-	fmt.Fprintf(&b, "@@ -%d,%d +%d,%d @@\n", startCtx+1, endCtx-startCtx, startCtx+1, endCtx-startCtx+added)
-	for i := startCtx; i < firstLine; i++ {
-		fmt.Fprintf(&b, " %s\n", origLines[i])
-	}
-	for i := firstLine; i <= lastLine; i++ {
-		fmt.Fprintf(&b, "-%s\n", origLines[i])
-	}
-	for i := firstLine; i <= lastLine+added; i++ {
-		fmt.Fprintf(&b, "+%s\n", newLines[i])
-	}
-	for i := lastLine + 1; i < endCtx; i++ {
-		fmt.Fprintf(&b, " %s\n", origLines[i])
+	fmt.Fprintf(&b, "--- a/%s\n+++ b/%s\n", file, file)
+	const context = 2
+	added := 0
+	for i := 0; i < len(touched); {
+		j := i // lines whose context overlaps share a hunk
+		for j+1 < len(touched) && touched[j+1]-touched[j] <= 2*context {
+			j++
+		}
+		from, to := max(0, touched[i]-context), min(len(origLines), touched[j]+1+context)
+		var body strings.Builder
+		n := 0
+		for l := from; l < to; l++ {
+			group := byLine[l]
+			if len(group) == 0 {
+				fmt.Fprintf(&body, " %s\n", origLines[l])
+				n++
+				continue
+			}
+			line := []byte(origLines[l])
+			sort.SliceStable(group, func(a, c int) bool { return group[a].InsertAt > group[c].InsertAt })
+			for _, e := range group {
+				line = Insert(line, e.InsertAt, e.Snippet)
+			}
+			// Text added before or after a whole line leaves that line as it was.
+			after := strings.Split(string(line), "\n")
+			same := slices.Index(after, origLines[l])
+			if same < 0 {
+				fmt.Fprintf(&body, "-%s\n", origLines[l])
+			}
+			for i, nl := range after {
+				mark := "+"
+				if i == same {
+					mark = " "
+				}
+				fmt.Fprintf(&body, "%s%s\n", mark, nl)
+				n++
+			}
+		}
+		fmt.Fprintf(&b, "@@ -%d,%d +%d,%d @@\n%s", from+1, to-from, from+1+added, n, body.String())
+		added += n - (to - from)
+		i = j + 1
 	}
 	return b.String()
 }

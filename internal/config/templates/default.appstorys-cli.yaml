@@ -17,6 +17,12 @@ version: 1
 #   route_helpers:                    # your calls that take the screen widget and build its route
 #     - call: buildScreenRoute        # buildScreenRoute(screen: const SettingsScreen())
 #       widget_arg: screen            # a parameter name, or a position (0)
+#     - call: addScreen               # React Native: addScreen('Home', {}, HomeScreen)
+#       widget_arg: 2                 # the component: a position, a JSX prop, or 0.component for a
+#       name_arg: 0                   #   property of an object argument; name_arg is the screen's name
+#   route_tables:                     # React Native: objects mapping screen names to components
+#     - object: routeScreens          # const routeScreens = { Home: { Component: HomeScreen } }
+#       component_key: Component      # leave out when the values are the components
 #   trackers:                         # your widgets that already track a screen and host overlays
 #     - widget: TrackedPage           # TrackedPage(title: 'Checkout', child: ...)
 #       name_arg: title
@@ -31,6 +37,8 @@ version: 1
 #     concept: event
 #     name_arg: 0                     # Analytics.log('signup', {...})
 #     props_arg: 1
+#   - name: trackEvent                # React Native, an event sent as an object:
+#     name_arg: 0.action              # trackEvent({ action: 'tapped', id })
 #   - method: track                   # an instance method, on these receivers
 #     receivers: [analyticsRepository, _analyticsRepository]
 #     concept: event

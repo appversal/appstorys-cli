@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
 
@@ -68,7 +69,19 @@ func detectSupported(app *App, restrictTo []project.Platform) ([]project.Project
 			return nil, &CLIError{Code: ExitProjectUnsupported, Err: fmt.Errorf(
 				"detected platform(s) under %s aren't supported by this command", app.Root)}
 		}
-		return nil, &CLIError{Code: ExitProjectUnsupported, Err: fmt.Errorf("no supported platform detected under %s", app.Root)}
+		err := fmt.Errorf("no supported platform detected under %s", app.Root)
+		if apps := project.FindApps(app.Root, restrictTo); len(apps) > 0 {
+			first := filepath.ToSlash(filepath.Join(app.Root, apps[0].Root))
+			var names []string
+			for _, a := range apps[:min(5, len(apps))] {
+				names = append(names, fmt.Sprintf("%s (%s)", a.Root, a.Platform))
+			}
+			if n := len(apps) - 5; n > 0 {
+				names = append(names, fmt.Sprintf("and %d more", n))
+			}
+			err = fmt.Errorf("%w, but there are apps inside it: %s. Run the command again with --root, for example --root %s", err, strings.Join(names, ", "), shellQuote(first))
+		}
+		return nil, &CLIError{Code: ExitProjectUnsupported, Err: err}
 	}
 	return supported, nil
 }
@@ -120,6 +133,10 @@ func scanPlatform(app *App, info project.ProjectInfo) ([]extract.CallSite, error
 	defer pool.Close()
 
 	opts := extract.Options{ExtraReceivers: app.Config.Receivers}
+	var needles []string // a file with none of these has no call to match
+	if info.Platform == project.ReactNative {
+		needles = rnScanNeedles(sm, *app.Config)
+	}
 
 	var sites []extract.CallSite
 	for _, rel := range files {
@@ -136,6 +153,9 @@ func scanPlatform(app *App, info project.ProjectInfo) ([]extract.CallSite, error
 		data, err := os.ReadFile(filepath.Join(app.Root, rel))
 		if err != nil {
 			return nil, fmt.Errorf("reading %s: %w", rel, err)
+		}
+		if needles != nil && !containsAny(string(data), needles) {
+			continue
 		}
 		tree, err := pool.Parse(context.Background(), data)
 		if err != nil {
@@ -158,6 +178,11 @@ func scanPlatform(app *App, info project.ProjectInfo) ([]extract.CallSite, error
 		kept = append(kept, s)
 	}
 	sites = kept
+	if info.Platform == project.ReactNative {
+		if sites, err = resolveReactNativeNames(app.Root, sites, *app.Config); err != nil {
+			return nil, err
+		}
+	}
 	if info.Platform == project.Flutter {
 		sites = dropWrapperInternals(sites)
 		if sites, err = resolveFlutterNames(app.Root, files, sites, *app.Config); err != nil {

@@ -1,45 +1,61 @@
 package cli
 
 import (
-	"context"
 	"fmt"
-	"os"
-	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	sitter "github.com/tree-sitter/go-tree-sitter"
 
 	"github.com/appversal/appstorys-cli/internal/extract"
 	"github.com/appversal/appstorys-cli/internal/lang/ts"
-	"github.com/appversal/appstorys-cli/internal/parse"
-	"github.com/appversal/appstorys-cli/internal/project"
 )
 
-// doctorReactNative runs the spec's F6 checks for React Native: init in
-// a useEffect of the component registered with
-// AppRegistry.registerComponent, and screen tracking + overlay host for
-// every React Navigation route.
+// doctorReactNative checks a React Native app: init where the app starts (see
+// findRoot), a working SDK import and init call, and tracking plus an overlay
+// host for every screen it registers (see rnIndex.screens).
 //
-// The init check is component-level, not useEffect-level: it confirms
-// the (single) init CallSite's Enclosing matches the registered root
-// component's name, not specifically that it's inside a useEffect
-// there — CallSite doesn't retain enough AST context to check the
-// useEffect wrapper specifically, the same kind of granularity
-// trade-off doctorAndroid already makes at file level.
-//
-// Screen discovery covers both React Navigation's JSX route form
-// (<Stack.Screen name="X" component={Y} />) and its static-API form
-// (createXNavigator({ screens: { X: Y } })). A screen registered
-// through a render-prop child, or given as an object (for per-screen
-// options) instead of a plain component reference, isn't matched (see
-// ts.NavigatorScreens and ts.StaticNavigatorScreens) — it doesn't
-// appear here at all rather than being guessed at.
+// Tracking is looked for in the screen component's own source, so two screens
+// in one file are told apart.
 func doctorReactNative(app *App, sites []extract.CallSite) ([]DoctorResult, error) {
 	inv, err := reactNativeInventory(app)
 	if err != nil {
 		return nil, err
 	}
-
+	defer inv.close()
 	results := []DoctorResult{checkReactNativeInit(sites, inv)}
+	usage, err := checkReactNativeUsage(app, sites, inv)
+	if err != nil {
+		return nil, err
+	}
+	results = append(results, usage...)
+	if c := reactNativeRequirements(app.Root); c.Status == CheckFail {
+		results = append(results, DoctorResult{Check: "requirements", Screen: "-", File: "package.json", TrackedAs: "-", Overlay: "-", Status: "fail: " + c.Reason})
+	}
 	results = append(results, checkReactNativeScreens(sites, inv)...)
+	if len(inv.Unused) > 0 {
+		results = append(results, DoctorResult{Check: rnUnusedCheck, Screen: "-", File: "-", TrackedAs: "-", Overlay: "-", Status: "info: " + unusedNote(inv.Unused)})
+	}
 	return results, nil
+}
+
+const rnUnusedCheck = "unused-screens"
+
+// unusedNote says which screens were left out, by the files registering them.
+func unusedNote(unused []rnScreen) string {
+	var files []string
+	for _, s := range unused {
+		if !slices.Contains(files, s.File) {
+			files = append(files, s.File)
+		}
+	}
+	slices.Sort(files)
+	list := strings.Join(files[:min(3, len(files))], ", ")
+	if n := len(files) - 3; n > 0 {
+		list += fmt.Sprintf(", and %d more", n)
+	}
+	return fmt.Sprintf("%d screen(s) in files the app never loads were left out (%s); list one under screens.extra to include it", len(unused), list)
 }
 
 func checkReactNativeInit(sites []extract.CallSite, inv rnInventory) DoctorResult {
@@ -57,122 +73,197 @@ func checkReactNativeInit(sites []extract.CallSite, inv rnInventory) DoctorResul
 			Status: fmt.Sprintf("fail: %d init calls found, expected exactly one", len(inits))}
 	}
 	site := inits[0]
-
-	if inv.RootComponent == "" {
-		return DoctorResult{Check: "init", Screen: "-", File: site.File, Line: site.Line,
-			Status: "fail: no AppRegistry.registerComponent call found"}
-	}
-	if site.Enclosing != inv.RootComponent {
-		display := site.Enclosing
-		if display == "" {
-			display = "(no enclosing component)"
+	row := DoctorResult{Check: "init", Screen: "-", File: site.File, Line: site.Line, Status: "pass"}
+	switch {
+	case inv.RootErr != nil:
+		row.Status = "warn: heuristic: " + inv.RootErr.Error()
+	case !siteIn(site, inv.Root.Mod.File, inv.Root.node()):
+		in := site.Enclosing
+		if in == "" {
+			in = "no component"
 		}
-		return DoctorResult{Check: "init", Screen: "-", File: site.File, Line: site.Line,
-			Status: fmt.Sprintf("fail: init is in %s, not %s (the component registered with AppRegistry)", display, inv.RootComponent)}
+		row.Status = fmt.Sprintf("fail: init is in %s, not in %s (%s), where the app starts", in, inv.Root.Name, inv.Root.Mod.File)
 	}
-	return DoctorResult{Check: "init", Screen: "-", File: site.File, Line: site.Line, Status: "pass"}
+	return row
+}
+
+var rnReceiverUse = regexp.MustCompile(`\bAppStorys\s*\.`)
+
+// checkReactNativeUsage finds what would stop the app compiling or the SDK
+// starting: AppStorys used without a working import, and an init call that
+// doesn't fit the SDK version the app resolves.
+func checkReactNativeUsage(app *App, sites []extract.CallSite, inv rnInventory) ([]DoctorResult, error) {
+	var out []DoctorResult
+	checked := map[string]bool{}
+	for _, s := range sites {
+		if s.Kind == "tag" || !strings.HasPrefix(s.Via, "AppStorys.") || checked[s.File] {
+			continue
+		}
+		checked[s.File] = true
+		m := inv.Index.module(s.File)
+		if m == nil || !rnReceiverUse.Match(m.Src) {
+			continue // reached through one of the config's receivers
+		}
+		row := DoctorResult{Check: "sdk-import", Screen: "-", File: s.File, Line: s.Line, TrackedAs: "-", Overlay: "-"}
+		ref, imported := m.Imports["AppStorys"]
+		_, declared := m.Decls["AppStorys"]
+		switch {
+		case !imported && !declared:
+			row.Status = "fail: AppStorys isn't imported in " + s.File
+		case imported && ref.Spec == reactNativePackage && ref.Name == "default":
+			row.Status = "fail: the SDK has no default export: write `import { AppStorys } from '" + reactNativePackage + "'`"
+		case imported && ref.Type:
+			row.Status = "fail: AppStorys is imported as a type only"
+		default:
+			continue
+		}
+		out = append(out, row)
+	}
+
+	version, _, err := reactNativeSDKVersion(app.Root)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range sites {
+		if s.Kind != "init" {
+			continue
+		}
+		m := inv.Index.module(s.File)
+		if m == nil {
+			continue
+		}
+		call := callAt(m, s)
+		if call == nil {
+			continue
+		}
+		row := DoctorResult{Check: "init-arguments", Screen: "-", File: s.File, Line: s.Line, TrackedAs: "-", Overlay: "-"}
+		args := ts.CallArgs(call)
+		want, need := "initialize(appId, accountId, userId?)", 2
+		if apiKeyInit(version) {
+			want, need = "initialize(apiKey, userId?)", 1
+		}
+		if len(args) < need {
+			row.Status = fmt.Sprintf("fail: SDK %s takes %s, but the call passes %d argument(s)", normalizeVersion(version), want, len(args))
+			out = append(out, row)
+			continue
+		}
+		for _, a := range args {
+			if a.Kind() != "identifier" || m.Text(a) == "undefined" {
+				continue
+			}
+			name := m.Text(a)
+			if len(regexp.MustCompile(`\b`+regexp.QuoteMeta(name)+`\b`).FindAllIndex(m.Src, 2)) < 2 {
+				row.Status = fmt.Sprintf("fail: %s isn't defined in %s", name, s.File)
+				out = append(out, row)
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+// callAt is the call or JSX element s was read from.
+func callAt(m *ts.Module, s extract.CallSite) *sitter.Node {
+	var found *sitter.Node
+	ts.Walk(m.Tree.RootNode(), func(n *sitter.Node) bool {
+		p := n.StartPosition()
+		if int(p.Row)+1 == s.Line && int(p.Column)+1 == s.Col {
+			switch n.Kind() {
+			case "call_expression", "jsx_opening_element", "jsx_self_closing_element":
+				if found == nil {
+					found = n
+				}
+			}
+		}
+		return found == nil && int(p.Row) < s.Line && int(n.EndPosition().Row)+1 >= s.Line
+	})
+	return found
 }
 
 func checkReactNativeScreens(sites []extract.CallSite, inv rnInventory) []DoctorResult {
 	var results []DoctorResult
-	for _, route := range inv.Routes {
-		var comp *ts.ComponentInfo
-		for i := range inv.Components {
-			if inv.Components[i].Name == route.ComponentName {
-				comp = &inv.Components[i]
-				break
-			}
-		}
-		screenName := route.RouteName
-		if screenName == "" {
-			screenName = route.ComponentName
-		}
-		if comp == nil {
+	names := inv.namesByComponent()
+	for _, s := range inv.Screens {
+		if s.Comp == nil {
 			results = append(results, DoctorResult{
-				Check: "screen", Screen: screenName, File: "-", TrackedAs: "-", Overlay: "-",
-				Status: "warn: heuristic: source file for this component was not found",
+				Check: "screen", Screen: s.label(), File: "-", TrackedAs: "-", Overlay: "-",
+				Status: fmt.Sprintf("warn: heuristic: couldn't find the source of %s, registered at %s:%d", s.CompName, s.File, s.Line),
 			})
 			continue
 		}
-
-		tracked := fileHasKind(sites, comp.File, "screen")
-		overlay := fileHasKind(sites, comp.File, "overlay-host")
-
-		trackedAs := "-"
-		for _, s := range sites {
-			if s.File == comp.File && s.Kind == "screen" {
-				if s.Dynamic {
-					trackedAs = "<dynamic>"
-				} else {
-					trackedAs = s.Name
-				}
-				break
+		row := DoctorResult{Check: "screen", Screen: s.label(), File: s.Comp.Mod.File, Line: s.Comp.line(), TrackedAs: "-", Overlay: "missing", Status: "pass"}
+		if tracked := inv.Index.screenSites(sites, *s.Comp, "screen"); len(tracked) > 0 {
+			row.TrackedAs = tracked[0].Name
+			if tracked[0].Dynamic {
+				row.TrackedAs = "<dynamic>"
 			}
 		}
-		overlayStatus := "missing"
-		if overlay {
-			overlayStatus = "root"
+		if len(inv.Index.screenSites(sites, *s.Comp, "overlay-host")) > 0 {
+			row.Overlay = "root"
 		}
-
-		status := "pass"
 		switch {
-		case !tracked:
-			status = "fail: not tracked"
-		case !overlay:
-			status = "fail: no overlay host"
+		case row.TrackedAs == "-":
+			row.Status = "fail: not tracked"
+			row.Note = wrapProblem(s, names)
+		case row.Overlay == "missing":
+			row.Status = "fail: no overlay host"
 		}
-
-		results = append(results, DoctorResult{
-			Check: "screen", Screen: screenName, File: comp.File, Line: comp.Line,
-			TrackedAs: trackedAs, Overlay: overlayStatus, Status: status,
-		})
+		results = append(results, row)
 	}
 	return results
 }
 
-// rnInventory is the groundwork doctor, init and integrate all need for
-// React Native, gathered by walking every source file once.
-type rnInventory struct {
-	Files         []string
-	Components    []ts.ComponentInfo
-	Routes        []ts.NavRoute
-	RootComponent string // AppRegistry.registerComponent's target, "" if not found
+func (s rnScreen) compKey() string {
+	return fmt.Sprintf("%s\x00%d", s.Comp.Mod.File, s.Comp.Node.StartByte())
 }
 
-func reactNativeInventory(app *App) (rnInventory, error) {
-	var inv rnInventory
-
-	adapter, _ := project.ByPlatform(project.ReactNative)
-	files, err := adapter.Files(app.Root)
-	if err != nil {
-		return inv, fmt.Errorf("listing files: %w", err)
-	}
-	inv.Files = files
-
-	pool, err := parse.NewPool(ts.Language(), 0)
-	if err != nil {
-		return inv, fmt.Errorf("starting parser pool: %w", err)
-	}
-	defer pool.Close()
-
-	for _, rel := range files {
-		data, err := os.ReadFile(filepath.Join(app.Root, rel))
-		if err != nil {
-			return inv, fmt.Errorf("reading %s: %w", rel, err)
+// namesByComponent lists the screen names each component is registered under.
+func (inv rnInventory) namesByComponent() map[string][]string {
+	out := map[string][]string{}
+	for _, s := range inv.Screens {
+		if s.Comp == nil {
+			continue
 		}
-		tree, err := pool.Parse(context.Background(), data)
-		if err != nil {
-			return inv, fmt.Errorf("parsing %s: %w", rel, err)
+		if n := s.label(); !slices.Contains(out[s.compKey()], n) {
+			out[s.compKey()] = append(out[s.compKey()], n)
 		}
-		inv.Components = append(inv.Components, ts.Components(tree, data, rel)...)
-		inv.Routes = append(inv.Routes, ts.NavigatorScreens(tree, data)...)
-		inv.Routes = append(inv.Routes, ts.StaticNavigatorScreens(tree, data)...)
-		if inv.RootComponent == "" {
-			if name, ok := ts.AppRegistryComponent(tree, data); ok {
-				inv.RootComponent = name
-			}
-		}
-		tree.Close()
 	}
-	return inv, nil
+	return out
+}
+
+// wrapProblem says why integrate can't wrap s, or "" when it can. names is
+// namesByComponent.
+func wrapProblem(s rnScreen, names map[string][]string) string {
+	if s.Comp == nil {
+		return "its source wasn't found"
+	}
+	file := s.Comp.Mod.File
+	if n := names[s.compKey()]; len(n) > 1 {
+		list := strings.Join(n[:min(3, len(n))], ", ")
+		if len(n) > 3 {
+			list += ", ..."
+		}
+		return fmt.Sprintf("%s is registered under %d names (%s), so one name in its source would be wrong for the others: pass the route's name (`<AppStorys.Screen name={route.name}>`), or set one under screens.names", s.Comp.Name, len(n), list)
+	}
+	if s.Name == "" {
+		why := "it's registered without a name"
+		if s.NameExpr != "" {
+			why = "its name `" + s.NameExpr + "` isn't settled by the source"
+		}
+		return why + ": set it under screens.names as " + s.label() + ": <name>"
+	}
+	if strings.HasPrefix(file, "../") {
+		return "its source is in another package (" + file + "), which integrate doesn't edit"
+	}
+	if strings.HasSuffix(file, ".ts") {
+		return file + " can't hold JSX"
+	}
+	fn := ts.RenderFunc(s.Comp.Node, s.Comp.Mod.Src)
+	if fn == nil {
+		return "the class has no render method of its own"
+	}
+	if len(ts.ReturnedExprs(fn, s.Comp.Mod.Src)) == 0 {
+		return "it returns nothing to wrap"
+	}
+	return ""
 }

@@ -28,6 +28,10 @@ func TestPlanIntegrateReactNative(t *testing.T) {
 	}
 
 	// One wrap = two edits (open + close tag) sharing one ID.
+	if len(suggestions) == 0 || suggestions[0].Anchor != rnImportAnchor {
+		t.Fatalf("suggestions = %+v, want the SDK import first", suggestions)
+	}
+	suggestions = suggestions[1:]
 	if len(suggestions) != 2 {
 		t.Fatalf("suggestions = %d, want 2 (paired open/close edit): %+v", len(suggestions), suggestions)
 	}

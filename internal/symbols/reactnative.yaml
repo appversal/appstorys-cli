@@ -1,5 +1,8 @@
 platform: react-native
-sdk_version: "5.0.0"
+sdk_version: "5.0.2"
+# Releases whose API was checked against this map as well. They differ only in
+# initialize's arguments, which init and doctor handle by version.
+also_supported: ["5.0.4-dev.3"]
 import: "@appstorys/appstorys-react-native"
 receivers: [AppStorys]
 # Built from the spec's "Concept map per platform" and F1 scan tables,

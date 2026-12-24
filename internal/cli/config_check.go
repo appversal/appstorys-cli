@@ -2,13 +2,16 @@ package cli
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/appversal/appstorys-cli/internal/lang/dart"
+	"github.com/appversal/appstorys-cli/internal/lang/ts"
 	"github.com/appversal/appstorys-cli/internal/output"
 	"github.com/appversal/appstorys-cli/internal/project"
 )
@@ -95,9 +98,15 @@ func configCheckRows(app *App) (rows [][]string, unmatched int, err error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	flutter := false
+	flutter, reactNative := false, false
 	for _, info := range infos {
 		flutter = flutter || info.Platform == project.Flutter
+		reactNative = reactNative || info.Platform == project.ReactNative
+	}
+	if reactNative {
+		if err := reactNativeConfigRows(app, add); err != nil {
+			return nil, 0, err
+		}
 	}
 	if !flutter {
 		return rows, unmatched, nil
@@ -159,4 +168,73 @@ func configCheckRows(app *App) (rows [][]string, unmatched int, err error) {
 		add("screens.names: "+widget, classExists(widget), "tracked as \""+name+"\"")
 	}
 	return rows, unmatched, nil
+}
+
+// reactNativeConfigRows adds the init and screens entries of a React Native app.
+func reactNativeConfigRows(app *App, add func(entry string, n int, detail string)) error {
+	cfg := *app.Config
+	inv, err := reactNativeInventory(app)
+	if err != nil {
+		return err
+	}
+	defer inv.close()
+	x := inv.Index
+
+	if cfg.Init.Entry != "" || cfg.Init.After != "" {
+		if inv.RootErr != nil {
+			add("init.entry: "+cfg.Init.Entry, 0, inv.RootErr.Error())
+		} else {
+			root := inv.Root
+			add("init: "+root.Name, 1, root.Mod.File)
+			if cfg.Init.After != "" {
+				n := strings.Count(root.Mod.Text(root.node()), cfg.Init.After)
+				add("init.after: "+cfg.Init.After, n, "in "+root.Name+" ("+root.Mod.File+")")
+			}
+		}
+	}
+	helpers, tables := rnRouteHelpers(app)
+	count := func(needle, via string, h []ts.RouteHelper, t []ts.RouteTable) (n int) {
+		for _, m := range x.modulesWith(inv.Files, []string{needle}) {
+			for _, r := range ts.Routes(m, h, t) {
+				if r.Via == via {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	for _, h := range helpers {
+		add("screens.route_helpers: "+h.Call, count(h.Call, h.Call, []ts.RouteHelper{h}, nil), "calls whose screen component was read")
+	}
+	for _, t := range tables {
+		add("screens.route_tables: "+t.Object, count(t.Object, t.Object, nil, []ts.RouteTable{t}), "screens listed in it")
+	}
+	for _, name := range cfg.Screens.Extra {
+		add("screens.extra: "+name, len(x.exportedComponents(inv.Files, name)), "components with this name")
+	}
+	// Ignored screens are gone from inv, and a name may be a component's or the
+	// screen's own: look again without the config's edits.
+	plain := *app
+	c := cfg
+	c.Screens.Ignore, c.Screens.Names = nil, nil
+	plain.Config = &c
+	var all []rnScreen
+	if len(cfg.Screens.Ignore)+len(cfg.Screens.Names) > 0 {
+		all, _ = x.screens(&plain, inv.Files)
+	}
+	matches := func(name string) (n int) {
+		for _, s := range all {
+			if s.CompName == name || s.Name == name || (s.Comp != nil && s.Comp.Name == name) {
+				n++
+			}
+		}
+		return n
+	}
+	for _, name := range cfg.Screens.Ignore {
+		add("screens.ignore: "+name, matches(name), "screens it leaves out")
+	}
+	for _, comp := range slices.Sorted(maps.Keys(cfg.Screens.Names)) {
+		add("screens.names: "+comp, matches(comp), "tracked as \""+cfg.Screens.Names[comp]+"\"")
+	}
+	return nil
 }

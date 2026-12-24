@@ -136,7 +136,20 @@ func flutterSDKDependency(root string) (sdkDependency, error) {
 
 const reactNativePackage = "@appstorys/appstorys-react-native"
 
+// reactNativeSDKDependency reads the installed package first, hoisted to a
+// workspace root or not: it's the version the app builds with whatever the
+// package manager. Then package-lock.json, then package.json's range.
 func reactNativeSDKDependency(root string) (sdkDependency, error) {
+	declared, err := declaredReactNativeSDK(root)
+	if err != nil {
+		return sdkDependency{}, err
+	}
+	if declared.Found {
+		if v := installedPackageVersion(root, reactNativePackage); v != "" {
+			declared.Version = v
+			return declared, nil
+		}
+	}
 	if data, err := os.ReadFile(filepath.Join(root, "package-lock.json")); err == nil {
 		var lock struct {
 			Packages map[string]struct {
@@ -149,7 +162,10 @@ func reactNativeSDKDependency(root string) (sdkDependency, error) {
 			}
 		}
 	}
+	return declared, nil
+}
 
+func declaredReactNativeSDK(root string) (sdkDependency, error) {
 	data, err := os.ReadFile(filepath.Join(root, "package.json"))
 	if os.IsNotExist(err) {
 		return sdkDependency{}, nil

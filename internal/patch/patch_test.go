@@ -163,3 +163,31 @@ func TestGitCleanIgnoresToolChurn(t *testing.T) {
 		t.Fatalf("GitClean() = %v, %v; want dirty: a source file changed", clean, err)
 	}
 }
+
+// Each place a multi-part edit touches is its own hunk, and a line that only
+// gets neighbours isn't shown as changed.
+func TestRenderManyHunks(t *testing.T) {
+	src := "import a\n\n1\n2\n3\n4\n5\n6\nf() {\n  body\n}\n"
+	got := RenderMany("x.js", []Edit{
+		{InsertAt: strings.Index(src, "f() {") + 5, Snippet: "\n  init"},
+		{InsertAt: strings.Index(src, "\n"), Snippet: "\nimport b"},
+	}, []byte(src))
+	want := `--- a/x.js
++++ b/x.js
+@@ -1,3 +1,4 @@
+ import a
++import b
+ 
+ 1
+@@ -7,5 +8,6 @@
+ 5
+ 6
+ f() {
++  init
+   body
+ }
+`
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}

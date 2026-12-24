@@ -106,6 +106,9 @@ func mergeConfig(base *Config, repoCfg Config) {
 	if repoCfg.Screens.RouteHelpers != nil {
 		base.Screens.RouteHelpers = repoCfg.Screens.RouteHelpers
 	}
+	if repoCfg.Screens.RouteTables != nil {
+		base.Screens.RouteTables = repoCfg.Screens.RouteTables
+	}
 	if repoCfg.Screens.Trackers != nil {
 		base.Screens.Trackers = repoCfg.Screens.Trackers
 	}

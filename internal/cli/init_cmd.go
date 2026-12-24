@@ -58,8 +58,10 @@ func newInitCmd() *cobra.Command {
 					if err != nil {
 						return err
 					}
-					if len(s) > 0 {
-						manualNotes = append(manualNotes, "React Native: wire the npm dependency + its 14 peer dependencies, the Babel plugin, GestureHandlerRootView + SafeAreaProvider at root, and appstorys.d.ts in tsconfig.json — none of that is automated yet.")
+					for _, sg := range s {
+						if len(sg.Requires) > 0 {
+							manualNotes = append(manualNotes, "React Native: "+strings.Join(sg.Requires, "; ")+".")
+						}
 					}
 					suggestions = append(suggestions, s...)
 				case project.Flutter:
@@ -142,8 +144,23 @@ func newInitCmd() *cobra.Command {
 			}
 
 			if !apply {
+				shown := map[string]bool{}
 				for _, s := range suggestions {
 					original, exists := readTarget(app.Root, s.File)
+					// Suggestions sharing an ID are one edit in several places.
+					var edits []patch.Edit
+					for _, o := range suggestions {
+						if s.ID != "" && o.ID == s.ID && o.File == s.File {
+							edits = append(edits, toEdit(o, false))
+						}
+					}
+					if exists && len(edits) > 1 {
+						if key := s.ID + s.File; !shown[key] {
+							shown[key] = true
+							fmt.Fprintf(app.Out, "# %s\n%s\n", s.Reason, patch.RenderMany(s.File, edits, original))
+						}
+						continue
+					}
 					fmt.Fprintf(app.Out, "# %s\n", s.Reason)
 					fmt.Fprint(app.Out, patch.Render(toEdit(s, !exists), original))
 					fmt.Fprintln(app.Out)

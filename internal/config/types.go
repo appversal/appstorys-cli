@@ -5,6 +5,8 @@ package config
 
 import (
 	"fmt"
+	"regexp"
+	"strconv"
 
 	"gopkg.in/yaml.v3"
 )
@@ -68,13 +70,17 @@ type WrapperConfig struct {
 }
 
 // ArgSpec points at a call argument: a YAML integer is a position, a string
-// is a parameter name.
+// is a parameter name. On React Native, `0.action` is the `action` property of
+// the object passed at that position.
 type ArgSpec struct {
 	Position *int
 	Named    string
+	Path     string
 }
 
-// UnmarshalYAML accepts `0` or `event`.
+var argPathRe = regexp.MustCompile(`^(\d+)\.([A-Za-z_$][\w$]*)$`)
+
+// UnmarshalYAML accepts `0`, `event` or `0.action`.
 func (a *ArgSpec) UnmarshalYAML(n *yaml.Node) error {
 	var i int
 	if err := n.Decode(&i); err == nil {
@@ -85,6 +91,14 @@ func (a *ArgSpec) UnmarshalYAML(n *yaml.Node) error {
 	if err := n.Decode(&s); err != nil || s == "" {
 		return fmt.Errorf("line %d: an argument is a position (0) or a parameter name (event)", n.Line)
 	}
+	if m := argPathRe.FindStringSubmatch(s); m != nil {
+		pos, err := strconv.Atoi(m[1])
+		if err != nil {
+			return fmt.Errorf("line %d: %w", n.Line, err)
+		}
+		a.Position, a.Path = &pos, m[2]
+		return nil
+	}
 	a.Named = s
 	return nil
 }
@@ -92,6 +106,9 @@ func (a *ArgSpec) UnmarshalYAML(n *yaml.Node) error {
 // MarshalYAML writes the form UnmarshalYAML reads.
 func (a ArgSpec) MarshalYAML() (any, error) {
 	if a.Position != nil {
+		if a.Path != "" {
+			return fmt.Sprintf("%d.%s", *a.Position, a.Path), nil
+		}
 		return *a.Position, nil
 	}
 	return a.Named, nil
@@ -118,15 +135,29 @@ type ScreensConfig struct {
 	// RouteHelpers are the app's own calls that take the screen widget and
 	// build its route (`buildScreenRoute(screen: X())`).
 	RouteHelpers []RouteHelperConfig `yaml:"route_helpers,omitempty"`
+	// RouteTables are objects that map a screen's name to its component
+	// (`{ Home: { Component: HomeScreen } }`). React Native only.
+	RouteTables []RouteTableConfig `yaml:"route_tables,omitempty"`
 	// Trackers are the app's own widgets that already track a screen and host
 	// its overlays, the way AppStorysScreen does.
 	Trackers []TrackerConfig `yaml:"trackers,omitempty"`
 }
 
-// RouteHelperConfig is a call whose widget_arg argument is the screen.
+// RouteHelperConfig is a call whose widget_arg argument is the screen. On React
+// Native it's a function or a JSX element, widget_arg is the component (a
+// position, a prop, or a property of an object argument), and name_arg is the
+// screen's name.
 type RouteHelperConfig struct {
-	Call      string  `yaml:"call"`
-	WidgetArg ArgSpec `yaml:"widget_arg"`
+	Call      string   `yaml:"call"`
+	WidgetArg ArgSpec  `yaml:"widget_arg"`
+	NameArg   *ArgSpec `yaml:"name_arg,omitempty"`
+}
+
+// RouteTableConfig is a top-level object whose keys are screen names. Its values
+// are the components, or objects holding the component under component_key.
+type RouteTableConfig struct {
+	Object       string `yaml:"object"`
+	ComponentKey string `yaml:"component_key,omitempty"`
 }
 
 // TrackerConfig is a widget constructor that tracks the screen named by

@@ -14,7 +14,7 @@ The AppStorys SDK never tells you when it's misplaced. A missing overlay host, a
 | --- | --- | --- | --- | --- |
 | Android (Kotlin, Compose and XML) | yes | manifest Activities | yes, including Gradle | Compose `NavHost`, Activities |
 | Flutter (Dart) | yes | `MaterialApp(routes:)`, `go_router`, `AppStorysScreen` uses | `main()` | `initState` + existing `Stack`; stateless screens via a generated `AppStorysScreen` route wrapper |
-| React Native (TS/JS) | yes | React Navigation, JSX and static API | root `useEffect` | wraps JSX in `<AppStorys.Screen>` |
+| React Native (TS/JS) | yes | React Navigation (JSX, static API, version 4 maps), Expo Router, react-native-navigation, an app's own `{ Name: { screen: X } }` map | where the app starts, on mount | wraps each return in `<AppStorys.Screen>` |
 | iOS (Swift, SwiftUI + UIKit) | yes | UIViewController subclasses | yes | UIViewController `viewDidAppear`, SwiftUI root view |
 
 Only the latest SDK version of each platform is supported. `appstorys-cli version` prints them.
@@ -131,7 +131,7 @@ Every command takes `--root <dir>` (default: the current directory) and `--confi
 - **Screen names and widget positions are never renamed.** They are campaign-targeting keys that must match the dashboard exactly. New names are derived from route or class names and shown for confirmation.
 - **When unsure, it skips.** A screen whose structure it can't safely edit is left to `doctor` to report, not guessed at.
 - **What it reads.** Source files and build files (`AndroidManifest.xml`, `build.gradle(.kts)`, `settings.gradle(.kts)`, Gradle version catalogs (`*.versions.toml`), `pubspec.yaml`, `pubspec.lock`, `package.json`, `package-lock.json`, and, for iOS, `project.pbxproj` and the project workspace's `Package.resolved` — for target membership and for the packages the project references). Never `.env*`, keystores, `local.properties` or `Info.plist` values. Event property values and init arguments are never extracted, only property names and inferred types.
-- **Tokens.** The generated init call references a build-time value (`BuildConfig.APPSTORYS_API_TOKEN` on Android, `String.fromEnvironment('APPSTORYS_API_TOKEN')` on Flutter (SDK 5.0.4+; older Flutter SDKs take `APPSTORYS_APP_ID` and `APPSTORYS_ACCOUNT_ID` instead), an `APPSTORYS_API_TOKEN` identifier you define on React Native, and the `AppStorysAPIToken` Info.plist key on iOS, where the SDK takes an API key; `init` wires that key to an empty `APPSTORYS_API_TOKEN` in `AppStorys.xcconfig`). The CLI never reads or writes a token's value.
+- **Tokens.** The generated init call references a build-time value (`BuildConfig.APPSTORYS_API_TOKEN` on Android, `String.fromEnvironment('APPSTORYS_API_TOKEN')` on Flutter (SDK 5.0.4+; older Flutter SDKs take `APPSTORYS_APP_ID` and `APPSTORYS_ACCOUNT_ID` instead), `Config.X`, `process.env.EXPO_PUBLIC_X` or `process.env.X` on React Native, depending on whether the app uses react-native-config or Expo, with the same two shapes by SDK version, and the `AppStorysAPIToken` Info.plist key on iOS, where the SDK takes an API key; `init` wires that key to an empty `APPSTORYS_API_TOKEN` in `AppStorys.xcconfig`). The CLI never reads or writes a token's value.
 
 ## Dashboard progress
 
@@ -202,7 +202,23 @@ receivers: [App.appStorys]            # other names for the SDK singleton
 rules: { pii-property: error, dynamic-name: off }   # per-rule severity: error | warning | info | off
 ```
 
-`wrappers`, `screens.trackers`, `receivers` and `rules` apply on every platform; `init`, `screens.route_helpers`, `extra`, `ignore`, `names` and `events.classes` on Flutter. `api` (`url`, `auth_url`, `client_id`) points the CLI at a different backend, and `link` is written by `appstorys-cli link` (see *Dashboard progress*). `platforms`, `include`, `exclude`, `naming` and `integrate` are parsed but not applied yet.
+`wrappers`, `screens.trackers`, `receivers` and `rules` apply on every platform; `init`, `screens.route_helpers`, `extra`, `ignore` and `names` on Flutter and React Native; `events.classes` on Flutter; `screens.route_tables` on React Native, where a "widget" is a component:
+
+```yaml
+screens:
+  route_helpers:
+    - call: addScreen                 # addScreen('Home', {}, HomeScreen), or a JSX element's props
+      name_arg: 0
+      widget_arg: 2                   # or 0.component: a property of an object argument
+  route_tables:
+    - object: routeScreens            # const routeScreens = { Home: { Component: HomeScreen } }
+      component_key: Component        # leave out when the values are the components
+wrappers:
+  - name: trackEvent
+    name_arg: 0.action                # trackEvent({ action: 'tapped', id })
+```
+
+ `api` (`url`, `auth_url`, `client_id`) points the CLI at a different backend, and `link` is written by `appstorys-cli link` (see *Dashboard progress*). `platforms`, `include`, `exclude`, `naming` and `integrate` are parsed but not applied yet.
 
 ## JSON output and exit codes
 
@@ -234,7 +250,8 @@ appstorys-cli validate --root ./my-app --fail-on warning --format sarif > appsto
 - **iOS screens are only discovered in the app target.** Every iOS command reads the project's `project.pbxproj` — the sources each target compiles, or the folders an Xcode 16 project synchronises into it — and skips the Swift files that belong only to another target: an app extension, a framework, a test bundle. An app-extension view controller is not a screen of the app (nothing renders it for a campaign), and the extension cannot import the SDK, so a tracking call suggested there would not compile. `status` says how many files it skipped. A file no target claims, a file a synchronised folder's exception names, and a project the CLI cannot read, are all still checked.
 - **iOS has no per-screen overlay host.** There is one `.withAppStorysOverlays()` on the root view (or `attachOverlaysToKeyWindow()`), so the overlay column in `doctor` is app-wide.
 - **iOS package and key wiring are written by `init`; the key itself is yours.** `init` writes the init call with its `import AppStorys_iOS`, and adds the AppStorys_iOS package to `project.pbxproj` — the reference, the project's reference list, the app target's product dependency and a build file in its frameworks phase — and skips a project whose application targets all link the SDK — a build file for the product in the frameworks phase, from a package reference that resolves; a local-path package counts when its folder exists and its manifest declares the product — completing the wiring when the package is referenced but nothing links it. It also creates `AppStorys.xcconfig` (an empty `APPSTORYS_API_TOKEN` for you to fill) and, when the app target has no Info.plist of its own, `AppStorys-Info.plist`, which carries the value into the generated Info.plist; an existing `Info.plist` is never edited. `--apply` ends with an integration report, and `--apply --build` compiles the app for the iOS Simulator and reports the result.
-- **`doctor` and `integrate` are heuristics.** They match a screen to its source file, and only see routes registered the common way: manifest Activities and Compose `NavHost` (Android), `MaterialApp(routes:)` and `go_router`'s `GoRoute` including nested routes (Flutter), `<X.Screen component={Y} />` and the static `createXNavigator({ screens: { X: Y } })` API (React Native). Routes registered through `onGenerateRoute`, `Navigator.push`, a render-prop `Screen` child, or a static screen given as an object instead of a plain component, aren't seen.
+- **`doctor` and `integrate` are heuristics.** They match a screen to its source file, and only see routes registered the common way: manifest Activities and Compose `NavHost` (Android), `MaterialApp(routes:)` and `go_router`'s `GoRoute` including nested routes (Flutter), React Navigation's JSX and static APIs, Expo Router files and react-native-navigation registrations (React Native, which follows imports to each component and name). Routes registered through `onGenerateRoute` or `Navigator.push` aren't seen; on React Native, a screen whose name or component is computed at runtime is reported, not guessed. Screens registered in files nothing in the app imports are left out and counted by `doctor` and `status`; `screens.extra` brings one back. `status` fails when the app's React Native is older than 0.70 or its React older than 18, which the SDK requires.
+- **Run it in the app's folder.** At the top of a monorepo the CLI names the apps it finds inside and the `--root` to use.
 - **Dependency setup is automated on Android and iOS.** Flutter (`pubspec.yaml`, desugaring) and React Native (npm packages and peer dependencies, Babel plugin, root wrappers, `appstorys.d.ts`) are printed as manual steps by `init`, and again after `--apply`.
 - **Flutter `init` leaves the user id empty** on SDKs before 5.0.4, where `initialize` takes `(appId, accountId, userId)`: replace `''` with the signed-in user's id, since the SDK tracks nothing for an empty one.
 - **No event suggestions.** The CLI finds and lints event calls but doesn't propose where to add them, and there's no `events register` yet, so nothing is sent to AppStorys.

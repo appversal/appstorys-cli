@@ -125,7 +125,7 @@ func flutterInitCall(app *App) (call string, requires []string, err error) {
 		}
 		return def
 	}
-	if flutterAPIKeyInit(version) {
+	if apiKeyInit(version) {
 		requires = []string{deps}
 		if ic.TokenExpr == "" {
 			requires = append(requires, "build with --dart-define=APPSTORYS_API_TOKEN=<your key> (the CLI never chooses, reads or stores it)")
@@ -170,10 +170,10 @@ func flutterSDKVersion(root string) (version string, depends bool, err error) {
 	return m.SDKVersion, dep.Found, nil
 }
 
-// flutterAPIKeyInit reports whether version (a resolved version or a
+// apiKeyInit reports whether version (a resolved version or a
 // constraint such as ^5.0.4-dev.3 or '>=5.0.4 <6.0.0') is 5.0.4 or later,
 // pre-releases of 5.0.4 included. A version it cannot read counts as older.
-func flutterAPIKeyInit(version string) bool {
+func apiKeyInit(version string) bool {
 	m := regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`).FindStringSubmatch(version)
 	if m == nil {
 		return false

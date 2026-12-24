@@ -42,15 +42,25 @@ func TestPlanInitReactNativeAlreadyDone(t *testing.T) {
 
 func TestPlanInitReactNativeExistingUseEffect(t *testing.T) {
 	got := planReactNativeFor(t, "../../testdata/fixtures/reactnative/init-existing-useeffect")
-	if len(got) != 1 || got[0].File != "src/App.tsx" {
-		t.Errorf("planInitReactNative() = %+v, want 1 suggestion targeting src/App.tsx", got)
+	if len(got) < 2 {
+		t.Fatalf("planInitReactNative() = %+v, want the call and the SDK import", got)
+	}
+	for _, s := range got {
+		if s.File != "src/App.tsx" {
+			t.Errorf("suggestion targets %s, want src/App.tsx", s.File)
+		}
 	}
 }
 
 func TestPlanInitReactNativeNoUseEffect(t *testing.T) {
 	got := planReactNativeFor(t, "../../testdata/fixtures/reactnative/init-no-useeffect")
-	if len(got) != 1 || got[0].File != "src/App.tsx" {
-		t.Errorf("planInitReactNative() = %+v, want 1 suggestion targeting src/App.tsx", got)
+	if len(got) < 2 {
+		t.Fatalf("planInitReactNative() = %+v, want the call and the SDK import", got)
+	}
+	for _, s := range got {
+		if s.File != "src/App.tsx" {
+			t.Errorf("suggestion targets %s, want src/App.tsx", s.File)
+		}
 	}
 }
 

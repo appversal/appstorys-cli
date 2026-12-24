@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -26,6 +27,7 @@ const (
 // StatusCheck is one item of the integration checklist. ID is stable
 // across runs and CLI versions, so a check can be tracked over time:
 // "sdk.dependency", "init.present", "init.single", "init.location",
+// "sdk.requirements", "sdk.import" and "init.arguments" (React Native),
 // "screen.tracked:<screen>", "screen.overlay:<screen>", "lint" and
 // "lint.<rule>[:<name>]".
 type StatusCheck struct {
@@ -134,14 +136,18 @@ func statusPlatform(app *App, info project.ProjectInfo) ([]StatusCheck, []extrac
 
 	cmd := cliCommand(app.Root)
 	var checks []StatusCheck
-	depCheck := dependencyCheck(info.Platform, dep, sm.SDKVersion)
+	depCheck := dependencyCheck(info.Platform, dep, sm.SDKVersion, sm.AlsoSupported...)
 	if info.Platform == project.IOS && dep.Found {
 		if err := iosLinkCheck(app, &depCheck, cmd); err != nil {
 			return nil, nil, err
 		}
 	}
 	checks = append(checks, depCheck)
+	if info.Platform == project.ReactNative {
+		checks = append(checks, reactNativeRequirements(app.Root))
+	}
 	checks = append(checks, initChecks(sites, doctor, cmd)...)
+	checks = append(checks, usageChecks(info.Platform, sites, doctor)...)
 	checks = append(checks, screenChecks(info.Platform, doctor, suggestions, cmd, skippedNonAppFiles(app, info), unparsedFiles(app, info))...)
 	checks = append(checks, lintChecks(rules.Run(sites, sm, app.Config.Rules))...)
 	for i := range checks {
@@ -172,7 +178,7 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-func dependencyCheck(p project.Platform, dep sdkDependency, supported string) StatusCheck {
+func dependencyCheck(p project.Platform, dep sdkDependency, supported string, also ...string) StatusCheck {
 	c := StatusCheck{ID: "sdk.dependency", Title: "AppStorys SDK dependency at the supported version", File: dep.File, Line: dep.Line}
 	switch {
 	case !dep.Found:
@@ -183,7 +189,7 @@ func dependencyCheck(p project.Platform, dep sdkDependency, supported string) St
 		c.Status = CheckUnknown
 		c.Reason = "the SDK dependency was found but its version couldn't be read statically (a git, path or unresolved catalog reference)"
 		c.Manual = fmt.Sprintf("confirm the app uses SDK %s; this CLI only knows that version", supported)
-	case normalizeVersion(dep.Version) == normalizeVersion(supported):
+	case normalizeVersion(dep.Version) == normalizeVersion(supported) || slices.Contains(also, normalizeVersion(dep.Version)):
 		c.Status = CheckPass
 	default:
 		c.Status = CheckWarn
@@ -300,6 +306,51 @@ func initChecks(sites []extract.CallSite, doctor []DoctorResult, cmd func(string
 	return []StatusCheck{present, single, location}
 }
 
+// usageChecks reports what doctor found that would stop the app compiling or the
+// SDK starting: an AppStorys call without a working import, or init arguments
+// that don't fit the SDK version. React Native only.
+func usageChecks(p project.Platform, sites []extract.CallSite, doctor []DoctorResult) []StatusCheck {
+	if p != project.ReactNative || len(sites) == 0 {
+		return nil
+	}
+	var out []StatusCheck
+	badImport, badArgs := false, false
+	for _, r := range doctor {
+		c := StatusCheck{Status: CheckFail, File: r.File, Line: r.Line, Reason: strings.TrimSpace(strings.TrimPrefix(r.Status, "fail:"))}
+		switch r.Check {
+		case "sdk-import":
+			badImport = true
+			// One per file, numbered by uniqueCheckIDs: a push sends the ID
+			// and title as they are, so neither may hold a path.
+			c.ID, c.Title = "sdk.import", sdkImportTitle
+			c.Manual = "add `import { AppStorys } from '" + reactNativePackage + "';` to the file"
+		case "init-arguments":
+			badArgs = true
+			c.ID, c.Title = "init.arguments", initArgumentsTitle
+			c.Manual = "pass the values from the AppStorys dashboard, read from the app's environment"
+		default:
+			continue
+		}
+		out = append(out, c)
+	}
+	if !badImport {
+		out = append(out, StatusCheck{ID: "sdk.import", Status: CheckPass, Title: sdkImportTitle})
+	}
+	if !badArgs {
+		c := StatusCheck{ID: "init.arguments", Status: CheckPass, Title: initArgumentsTitle}
+		if !slices.ContainsFunc(sites, func(s extract.CallSite) bool { return s.Kind == "init" }) {
+			c.Status, c.Reason = CheckSkip, "needs init.present"
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+const (
+	sdkImportTitle     = "AppStorys is imported wherever it's used"
+	initArgumentsTitle = "Init passes what the SDK version takes"
+)
+
 func siteList(sites []extract.CallSite) string {
 	parts := make([]string, len(sites))
 	for i, s := range sites {
@@ -332,8 +383,13 @@ func screenChecks(p project.Platform, doctor []DoctorResult, suggestions []sugge
 		}
 	}
 	skippedNote := ""
+	for _, r := range doctor {
+		if r.Check == rnUnusedCheck {
+			skippedNote += "; " + strings.TrimPrefix(r.Status, "info: ")
+		}
+	}
 	if p == project.Flutter && unparsed > 0 {
-		skippedNote += fmt.Sprintf("; %d Dart file(s) use syntax the CLI's parser can't read yet (newer language features such as primary constructors), so screens and calls in them may be missing: wrap those screens in AppStorysScreen by hand (copy lib/appstorys_screen.dart from an integrate run), which doctor and status count wherever it is", unparsed)
+		skippedNote += fmt.Sprintf("; %d Dart file(s) use syntax the CLI's parser can't read yet (a syntax error, or a language feature newer than Dart 3.13), so screens and calls in them may be missing: wrap those screens in AppStorysScreen by hand (copy lib/appstorys_screen.dart from an integrate run), which doctor and status count wherever it is", unparsed)
 	}
 	if skippedNonAppFiles > 0 {
 		skippedNote += fmt.Sprintf("; %d Swift file(s) outside the app target (extensions, frameworks, test bundles, local Swift packages) weren't checked — calls written there would not compile", skippedNonAppFiles)
@@ -343,6 +399,9 @@ func screenChecks(p project.Platform, doctor []DoctorResult, suggestions []sugge
 		discovered.Status = CheckUnknown
 		discovered.Reason = "no screens were discovered, so screen tracking and overlay hosts weren't checked" + skippedNote
 		discovered.Manual = "check each screen by hand; doctor discovers " + screenDiscoveryScope(p)
+		if p == project.ReactNative {
+			discovered.Manual = "if the app has its own router, describe it in .appstorys-cli.yaml: screens.route_tables for an object that maps names to screens, screens.route_helpers for a call or JSX element that registers one, or screens.extra for single components; doctor discovers " + screenDiscoveryScope(p)
+		}
 	} else {
 		discovered.Status = CheckPass
 		discovered.Reason = fmt.Sprintf("%d screen(s) discovered from %s; screens declared other ways aren't checked", n, screenDiscoveryScope(p)) + skippedNote
@@ -369,11 +428,28 @@ func screenChecks(p project.Platform, doctor []DoctorResult, suggestions []sugge
 			continue
 		}
 
+		candidates := suggestions
+		if p == project.ReactNative {
+			// One file can hold several screens: match the component's line too.
+			candidates = nil
+			for _, s := range suggestions {
+				if s.File == file && s.Line == r.Line {
+					candidates = append(candidates, s)
+				}
+			}
+		}
+		fix := func(kinds []string) (next, manual string) {
+			if r.Note != "" {
+				return "", r.Note
+			}
+			return fixFor(candidates, file, kinds, cmd, r.Screen)
+		}
+
 		switch r.TrackedAs {
 		case "", "-":
 			tracked.Status = CheckFail
 			tracked.Reason = "no screen-tracking call in " + file
-			tracked.Next, tracked.Manual = fixFor(suggestions, file, []string{"screen"}, cmd, r.Screen)
+			tracked.Next, tracked.Manual = fix([]string{"screen"})
 		case "<dynamic>":
 			tracked.Status = CheckWarn
 			tracked.Reason = "tracked with a non-literal name; campaigns target exact names, so confirm the runtime value matches the dashboard"
@@ -390,7 +466,7 @@ func screenChecks(p project.Platform, doctor []DoctorResult, suggestions []sugge
 				// <AppStorys.Screen> is both the screen call and the overlay host.
 				kinds = append(kinds, "screen")
 			}
-			overlay.Next, overlay.Manual = fixFor(suggestions, file, kinds, cmd, r.Screen)
+			overlay.Next, overlay.Manual = fix(kinds)
 		case "root", "wrapper":
 			overlay.Status = CheckPass
 		default:
@@ -408,7 +484,7 @@ func screenDiscoveryScope(p project.Platform) string {
 	case project.Flutter:
 		return "MaterialApp(routes:), go_router routes and AppStorysScreen uses"
 	case project.ReactNative:
-		return "React Navigation screens (JSX and static API)"
+		return "React Navigation screens (JSX, the static API and version 4's maps), Expo Router files, react-native-navigation registrations, and the route helpers and tables in .appstorys-cli.yaml"
 	case project.IOS:
 		return "UIViewController subclasses and SwiftUI views that hold a NavigationStack or set .navigationTitle"
 	default:
