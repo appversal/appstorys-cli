@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -87,13 +88,31 @@ func newIntegrateCmd() *cobra.Command {
 			case showDiff:
 				seenID := map[string]bool{}
 				for _, s := range suggestions {
-					if !seenID[s.ID] {
-						seenID[s.ID] = true
-						fmt.Fprintf(app.Out, "# [%s] %s\n", s.ID, s.Reason)
+					if seenID[s.ID] {
+						continue
 					}
+					seenID[s.ID] = true
+					fmt.Fprintf(app.Out, "# [%s] %s\n", s.ID, s.Reason)
 					original, exists := readTarget(app.Root, s.File)
-					fmt.Fprint(app.Out, patch.Render(toEdit(s, !exists), original))
-					fmt.Fprintln(app.Out)
+					// Suggestions sharing an ID are halves of one edit (a
+					// wrap's open and close): shown together, since each
+					// alone is a line that does not parse.
+					var edits []patch.Edit
+					for _, o := range suggestions {
+						if o.ID != s.ID {
+							continue
+						}
+						if o.File != s.File || !exists {
+							fmt.Fprint(app.Out, patch.Render(toEdit(o, !exists), original))
+							fmt.Fprintln(app.Out)
+							continue
+						}
+						edits = append(edits, toEdit(o, false))
+					}
+					if len(edits) > 0 {
+						fmt.Fprint(app.Out, patch.RenderMany(s.File, edits, original))
+						fmt.Fprintln(app.Out)
+					}
 				}
 				fmt.Fprintln(app.Out, "Nothing was written. Run `appstorys-cli integrate --apply` to write these (needs a git repo with a clean tree).")
 				return nil
@@ -113,6 +132,37 @@ func newIntegrateCmd() *cobra.Command {
 
 	cmd.AddCommand(newIntegratePlacementCmd())
 	return cmd
+}
+
+// withWrapperSetup adds, to a selection holding a Flutter route wrap, what the
+// wrap needs to compile: creating AppStorysScreen and importing it into the
+// wrapped route's file, when those are still pending.
+func withWrapperSetup(all, selected []suggest.Suggestion) []suggest.Suggestion {
+	files := map[string]bool{}
+	for _, s := range selected {
+		if strings.HasPrefix(s.Anchor, wrapAnchorPrefix) {
+			files[s.File] = true
+		}
+	}
+	if len(files) == 0 {
+		return selected
+	}
+	picked := map[string]bool{}
+	for _, s := range selected {
+		picked[s.ID] = true
+	}
+	out := selected
+	for _, s := range all {
+		if picked[s.ID] {
+			continue
+		}
+		wrapperFile := s.Anchor == flutterWrapperAnchor
+		wrapperImport := files[s.File] && strings.HasPrefix(s.Anchor, "import-") && strings.HasSuffix(s.Anchor, "/"+strings.TrimPrefix(flutterWrapperFile, "lib/"))
+		if wrapperFile || wrapperImport {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // filterSuggestions applies --only/--min-confidence/--suggestion.
@@ -150,7 +200,7 @@ func filterSuggestions(suggestions []suggest.Suggestion, only string, minConfide
 		if len(matched) == 0 {
 			return nil, fmt.Errorf("no suggestion with ID %q (it may be stale; re-run without --suggestion to list current ones)", id)
 		}
-		return matched, nil
+		return withWrapperSetup(suggestions, matched), nil
 	}
 
 	var kind string

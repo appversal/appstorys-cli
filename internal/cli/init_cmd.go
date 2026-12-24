@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -70,8 +71,13 @@ func newInitCmd() *cobra.Command {
 					if err != nil {
 						return err
 					}
-					if len(s) > 0 {
-						manualNotes = append(manualNotes, "Flutter: add appstorys_sdk_3_0 to pubspec.yaml and enable Android core library desugaring — not yet automated.")
+					// The init call carries the steps left to the developer: the
+					// dependency when the app lacks it, desugaring, and the
+					// values the call reads.
+					for _, sg := range s {
+						if len(sg.Requires) > 0 {
+							manualNotes = append(manualNotes, "Flutter: "+strings.Join(sg.Requires, "; ")+".")
+						}
 					}
 					suggestions = append(suggestions, s...)
 				case project.IOS:

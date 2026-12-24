@@ -51,7 +51,6 @@ func TestPlanIntegrateFlutterGoRouterApp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("planIntegrateFlutter() error = %v", err)
 	}
-	if len(suggestions) != 1 || suggestions[0].Kind != "screen" || suggestions[0].File != "lib/settings_screen.dart" {
-		t.Fatalf("suggestions = %+v, want exactly 1 screen suggestion for lib/settings_screen.dart", suggestions)
-	}
+	// SettingsScreen is stateful with no Stack: its route is wrapped.
+	assertWrapsRoute(t, suggestions, "lib/main.dart", "SettingsScreen", "lib/settings_screen.dart")
 }

@@ -1,23 +1,47 @@
+# .appstorys-cli.yaml: tell appstorys-cli what it can't infer about this app.
+# Everything is optional and commented out: uncomment what applies. Unknown
+# keys are an error, so a typo never silently does nothing.
 version: 1
-platforms: [android]             # auto-detected if omitted
-include: ["app/src"]
-exclude: ["**/test/**", "**/generated/**"]
-receivers:                       # aliases for the SDK singleton
-  - App.appStorys
-wrappers:                        # the app's own helpers around SDK calls
-  - name: Analytics.log
-    concept: event
-    name_arg: 0
-    props_arg: 1
-naming:
-  events: snake_case
-rules:
-  pii-property: error
-  dynamic-name: off
-screens:
-  ignore: [SplashActivity]
-init:
-  token_expr: "Secrets.appstorysToken"   # optional; overrides the platform default
-integrate:
-  min_confidence: 0.6
-  flows: [signup, checkout]
+
+# --- Init: where the AppStorys.initialize call goes and what it passes ------
+# init:
+#   entry: bootstrap                  # function the call goes in: main, bootstrap, AppBootstrap.run
+#   after: "await Firebase.initializeApp("   # put it after the first statement containing this
+#   token_expr: Env.appstorysKey      # the API key, read your way (envied, dotenv, flavor config)
+#   user_id_expr: currentUser.id      # the signed-in user's id, if known where init runs
+#   app_id_expr: Env.appstorysAppId   # SDKs before 5.0.4 only
+#   account_id_expr: Env.appstorysAccountId
+
+# --- Screens: what counts as a screen, and what it's called -----------------
+# screens:
+#   route_helpers:                    # your calls that take the screen widget and build its route
+#     - call: buildScreenRoute        # buildScreenRoute(screen: const SettingsScreen())
+#       widget_arg: screen            # a parameter name, or a position (0)
+#   trackers:                         # your widgets that already track a screen and host overlays
+#     - widget: TrackedPage           # TrackedPage(title: 'Checkout', child: ...)
+#       name_arg: title
+#   extra: [ReaderScreen]             # widget classes that are screens though no route shows them
+#   ignore: [SplashScreen]            # widget classes (or screen names) that are never screens
+#   names:                            # widget class -> the screen name campaigns target
+#     HomePage: Home
+
+# --- Events: names your code sends through its own helpers ------------------
+# wrappers:
+#   - name: Analytics.log             # a top-level function or static method
+#     concept: event
+#     name_arg: 0                     # Analytics.log('signup', {...})
+#     props_arg: 1
+#   - method: track                   # an instance method, on these receivers
+#     receivers: [analyticsRepository, _analyticsRepository]
+#     concept: event
+#     name_arg: 0
+# events:
+#   classes:                          # event objects: subclasses whose constructor passes the name
+#     - base: AnalyticsEvent          # class SignUp extends AnalyticsEvent { SignUp() : super('signup'); }
+#       name_arg: 0                   # or a parameter name: name
+#       props_arg: properties
+
+# --- SDK aliases and lint ---------------------------------------------------
+# receivers: [App.appStorys]          # other names your code uses for the SDK singleton
+# rules:                              # override a lint rule's severity: error | warning | info | off
+#   pii-property: error

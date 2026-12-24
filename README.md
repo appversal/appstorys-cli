@@ -13,7 +13,7 @@ The AppStorys SDK never tells you when it's misplaced. A missing overlay host, a
 | Platform | `scan` `lint` `validate` `events list` | `doctor` | `init` | `integrate` |
 | --- | --- | --- | --- | --- |
 | Android (Kotlin, Compose and XML) | yes | manifest Activities | yes, including Gradle | Compose `NavHost`, Activities |
-| Flutter (Dart) | yes | `MaterialApp(routes:)`, `go_router` | `main()` | `initState`, existing `Stack` |
+| Flutter (Dart) | yes | `MaterialApp(routes:)`, `go_router`, `AppStorysScreen` uses | `main()` | `initState` + existing `Stack`; stateless screens via a generated `AppStorysScreen` route wrapper |
 | React Native (TS/JS) | yes | React Navigation, JSX and static API | root `useEffect` | wraps JSX in `<AppStorys.Screen>` |
 | iOS (Swift, SwiftUI + UIKit) | yes | UIViewController subclasses | yes | UIViewController `viewDidAppear`, SwiftUI root view |
 
@@ -118,7 +118,7 @@ appstorys-cli status --root ./my-app
 | `link` | Log in with a one-time code approved in the dashboard, and link the repo to your app. Writes a `link:` section to `.appstorys-cli.yaml` |
 | `unlink` | Log this machine out (the repo's `link:` section stays) |
 | `skill export` | Writes the agent skill (see below) |
-| `config init` | Writes a starter `.appstorys-cli.yaml` |
+| `config init` / `config check` | Writes a commented `.appstorys-cli.yaml` template / shows what each entry matches in the code |
 | `version` | The CLI version and the SDK version supported for each platform |
 
 Every command takes `--root <dir>` (default: the current directory) and `--config <file>`. `--format json` is available on `status`, `scan`, `lint`, `validate`, `doctor`, `integrate` and `events list`.
@@ -131,7 +131,7 @@ Every command takes `--root <dir>` (default: the current directory) and `--confi
 - **Screen names and widget positions are never renamed.** They are campaign-targeting keys that must match the dashboard exactly. New names are derived from route or class names and shown for confirmation.
 - **When unsure, it skips.** A screen whose structure it can't safely edit is left to `doctor` to report, not guessed at.
 - **What it reads.** Source files and build files (`AndroidManifest.xml`, `build.gradle(.kts)`, `settings.gradle(.kts)`, Gradle version catalogs (`*.versions.toml`), `pubspec.yaml`, `pubspec.lock`, `package.json`, `package-lock.json`, and, for iOS, `project.pbxproj` and the project workspace's `Package.resolved` — for target membership and for the packages the project references). Never `.env*`, keystores, `local.properties` or `Info.plist` values. Event property values and init arguments are never extracted, only property names and inferred types.
-- **Tokens.** The generated init call references a build-time value (`BuildConfig.APPSTORYS_API_TOKEN` on Android, `String.fromEnvironment('APPSTORYS_API_TOKEN')` on Flutter, an `APPSTORYS_API_TOKEN` identifier you define on React Native, and the `AppStorysAPIToken` Info.plist key on iOS, where the SDK takes an API key; `init` wires that key to an empty `APPSTORYS_API_TOKEN` in `AppStorys.xcconfig`). The CLI never reads or writes a token's value.
+- **Tokens.** The generated init call references a build-time value (`BuildConfig.APPSTORYS_API_TOKEN` on Android, `String.fromEnvironment('APPSTORYS_API_TOKEN')` on Flutter (SDK 5.0.4+; older Flutter SDKs take `APPSTORYS_APP_ID` and `APPSTORYS_ACCOUNT_ID` instead), an `APPSTORYS_API_TOKEN` identifier you define on React Native, and the `AppStorysAPIToken` Info.plist key on iOS, where the SDK takes an API key; `init` wires that key to an empty `APPSTORYS_API_TOKEN` in `AppStorys.xcconfig`). The CLI never reads or writes a token's value.
 
 ## Dashboard progress
 
@@ -159,23 +159,50 @@ writes `.claude/skills/appstorys-integration/` (or use `--dir`): a `SKILL.md` wo
 
 The skill has the agent work through the `status` checklist from the top: preview each fix, apply it after your confirmation, and re-run `status` until it's complete or only manual items remain. It forbids reading secrets, editing `Info.plist`, renaming screens, and committing or stashing your changes.
 
-## Configuration
+## Configuration: tell the CLI about your setup
 
-`.appstorys-cli.yaml` is optional (`appstorys-cli config init` writes a template). These keys are used:
+`.appstorys-cli.yaml` is optional and editable. It is where you tell the CLI what it can't infer: your own route helpers, screen-tracking widgets, analytics helpers, event classes, bootstrap function and env setup. `appstorys-cli config init` writes a commented template that changes nothing until you uncomment a line; unknown keys are an error, so a typo never silently does nothing. `appstorys-cli config check` shows what each entry matched in the code, and fails when one matches nothing.
 
 ```yaml
-receivers:            # extra names for the SDK singleton, e.g. an app-level alias
-  - App.appStorys
-rules:                # per-rule severity: error | warning | info | off
-  pii-property: error
-  dynamic-name: off
+version: 1
 init:
-  token_expr: "Secrets.appstorysToken"   # the expression the generated init call uses (token-based platforms)
+  entry: bootstrap                    # the function init goes in (default: the one all entry files call, else main)
+  after: "await Firebase.initializeApp("   # put init after the first statement containing this
+  token_expr: Env.appstorysKey        # read the key your way (envied, dotenv, flavor config)
+  user_id_expr: currentUser.id        # and the user id, when it's known there
+  # app_id_expr / account_id_expr: for SDKs before 5.0.4
+screens:
+  route_helpers:                      # your calls that take the screen widget
+    - call: buildScreenRoute          # buildScreenRoute(screen: const SettingsScreen())
+      widget_arg: screen              # a parameter name, or a position (0)
+    - call: push                      # context.push(() => const HomePage())
+      widget_arg: 0
+  trackers:                           # your widgets that already track a screen and host overlays
+    - widget: TrackedPage
+      name_arg: title
+  extra: [ReaderScreen]               # screens no route shows
+  ignore: [SplashScreen]              # never screens
+  names: { HomePage: Home }           # the name campaigns target
+wrappers:                             # your analytics helpers
+  - name: Analytics.log               # top-level function or static method
+    concept: event
+    name_arg: 0
+    props_arg: 1
+  - method: track                     # instance method, on these receivers
+    receivers: [analyticsRepository]
+    concept: event
+    name_arg: 0
+    props_arg: properties
+events:
+  classes:                            # event objects: subclass constructors pass the name up
+    - base: AnalyticsEvent
+      name_arg: 0
+      props_arg: properties
+receivers: [App.appStorys]            # other names for the SDK singleton
+rules: { pii-property: error, dynamic-name: off }   # per-rule severity: error | warning | info | off
 ```
 
-`api` (`url`, `auth_url`, `client_id`) points the CLI at a different backend, and `link` is written by `appstorys-cli link` (see *Dashboard progress*).
-
-Other keys in the template (`platforms`, `include`, `exclude`, `wrappers`, `naming`, `screens`, `integrate`) are parsed but not applied yet.
+`wrappers`, `screens.trackers`, `receivers` and `rules` apply on every platform; `init`, `screens.route_helpers`, `extra`, `ignore`, `names` and `events.classes` on Flutter. `api` (`url`, `auth_url`, `client_id`) points the CLI at a different backend, and `link` is written by `appstorys-cli link` (see *Dashboard progress*). `platforms`, `include`, `exclude`, `naming` and `integrate` are parsed but not applied yet.
 
 ## JSON output and exit codes
 
@@ -209,9 +236,9 @@ appstorys-cli validate --root ./my-app --fail-on warning --format sarif > appsto
 - **iOS package and key wiring are written by `init`; the key itself is yours.** `init` writes the init call with its `import AppStorys_iOS`, and adds the AppStorys_iOS package to `project.pbxproj` — the reference, the project's reference list, the app target's product dependency and a build file in its frameworks phase — and skips a project whose application targets all link the SDK — a build file for the product in the frameworks phase, from a package reference that resolves; a local-path package counts when its folder exists and its manifest declares the product — completing the wiring when the package is referenced but nothing links it. It also creates `AppStorys.xcconfig` (an empty `APPSTORYS_API_TOKEN` for you to fill) and, when the app target has no Info.plist of its own, `AppStorys-Info.plist`, which carries the value into the generated Info.plist; an existing `Info.plist` is never edited. `--apply` ends with an integration report, and `--apply --build` compiles the app for the iOS Simulator and reports the result.
 - **`doctor` and `integrate` are heuristics.** They match a screen to its source file, and only see routes registered the common way: manifest Activities and Compose `NavHost` (Android), `MaterialApp(routes:)` and `go_router`'s `GoRoute` including nested routes (Flutter), `<X.Screen component={Y} />` and the static `createXNavigator({ screens: { X: Y } })` API (React Native). Routes registered through `onGenerateRoute`, `Navigator.push`, a render-prop `Screen` child, or a static screen given as an object instead of a plain component, aren't seen.
 - **Dependency setup is automated on Android and iOS.** Flutter (`pubspec.yaml`, desugaring) and React Native (npm packages and peer dependencies, Babel plugin, root wrappers, `appstorys.d.ts`) are printed as manual steps by `init`, and again after `--apply`.
-- **Flutter `init` puts the call first in `main()`**, which can land above `WidgetsFlutterBinding.ensureInitialized()`; check the order after applying.
+- **Flutter `init` leaves the user id empty** on SDKs before 5.0.4, where `initialize` takes `(appId, accountId, userId)`: replace `''` with the signed-in user's id, since the SDK tracks nothing for an empty one.
 - **No event suggestions.** The CLI finds and lints event calls but doesn't propose where to add them, and there's no `events register` yet, so nothing is sent to AppStorys.
-- Names are read only from string literals; constants and computed names show up as `<dynamic>`.
+- Names are read from string literals. On Flutter they are also read from string constants (`static const`, top-level `const`) and through one-hop helpers: a function or static method that passes its parameter straight to `event:` has its callers' names listed instead. Instance-method helpers aren't followed. `events list` lists every name it can't determine as `(unresolved)` with its call sites, and marks reserved names.
 
 ## Development
 

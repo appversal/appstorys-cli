@@ -15,7 +15,7 @@ Updated 2026-12-23. All four platforms are built end to end except registration.
 | | `scan` | `lint` / `validate` | `events list` | `doctor` | `init` | `integrate` |
 | --- | --- | --- | --- | --- | --- | --- |
 | Android | yes (Compose + layout XML) | yes | yes | manifest Activities only | yes, including Gradle wiring | Compose `NavHost` + Activities |
-| Flutter | yes | yes | yes | `MaterialApp(routes:)` only | `main()` only; no `pubspec.yaml` | `initState` + an existing `Stack` |
+| Flutter | yes | yes | yes | `MaterialApp(routes:)` (string or constant keys), `GoRoute` (`const` builders included), and any `AppStorysScreen(...)` use; only `lib/` code is scanned | `main()` only; no `pubspec.yaml` | `initState` + an existing `Stack`; stateless screens via a generated `AppStorysScreen` route wrapper |
 | React Native | yes (calls, JSX, `appstorys=` tags) | yes | yes | `<X.Screen component={Y} />` only | root `useEffect` only; no dependencies | wraps JSX in `<AppStorys.Screen>` |
 | iOS | yes (Swift, SwiftUI + UIKit) | yes | yes | `UIViewController` subclasses, and SwiftUI views that hold a NavigationStack or set `.navigationTitle` | the `@main` App's `init` / app delegate; the AppStorys_iOS SPM package is written into project.pbxproj | `viewDidAppear` + the SwiftUI root view |
 
@@ -274,7 +274,7 @@ Every command runs offline unless the developer asks otherwise. The exceptions, 
 | `appstorys-cli integrate` | Suggest/apply overlay host and screen tracking | `--only overlay\|screen`, `--min-confidence`, `--suggestion <id>`, `--diff`, `--apply`, `--format table\|json` | No | Built; no event suggestions, `--interactive`, `--report`, `--flows`, `--max` |
 | `appstorys-cli integrate placement` | Insert one stories/widget/reels/milestone placement where the developer says | `--kind`, `--position`, `--at file:line`, `--apply` | No | Built |
 | `appstorys-cli skill export` | Write the agent skill folder matching this CLI version | `--dir <path>` (default `<root>/.claude/skills`), `--force` | No | Built |
-| `appstorys-cli config init` | Write `.appstorys-cli.yaml` | `--force` | No | Built |
+| `appstorys-cli config init` / `config check` | Write a commented `.appstorys-cli.yaml` / show what each entry matches | `--force` | No | Built |
 | `appstorys-cli version` | CLI version and supported SDK version per platform | none | No | Built |
 
 ### Global flags
@@ -344,7 +344,7 @@ Most rules come straight from SDK behavior in the facts file; the SDK itself val
 | --- | --- | --- | --- |
 | `reserved-event-name` | all | Custom event uses an SDK system name: `viewed`, `clicked`, `csat captured`, `survey captured`, `shared`, `SurveySubmitted`, `SurveyDismissed`, `ThankYouCTAClicked` (Flutter adds `closed`) | error |
 | `metadata-key-overwritten` | Android, Flutter, RN | Metadata key the SDK overwrites with device info (`model`, `platform`, `app_version`, `locale`, ...) | warning |
-| `empty-event-name` / `dynamic-name` | all | Empty literal, or non-literal name that cannot be registered | error / info |
+| `empty-event-name` / `dynamic-name` | all | Empty literal, or a name the source doesn't determine (computed at runtime; constants and helpers are resolved first on Flutter) | error / info |
 | `near-duplicate-name` | all | Same normalized form or Levenshtein ≤ 2 across events or across screens | warning |
 | `property-type-conflict` | all | Same property key sent with different literal types | warning |
 | `pii-property` | all | Keys like `email`, `phone`, `password`, `token`, `address` | warning |
@@ -370,7 +370,7 @@ Most rules come straight from SDK behavior in the facts file; the SDK itself val
 
 ### F3. `events list` and `events register`
 
-> **Status:** `events list` is built. `events register` is not: there is no backend endpoint, no registration client, no terminal check and no `.appstorys-cli/registered.json`. Positions in the catalog aren't linked to their screen.
+> **Status:** `events list` is built. On Flutter, names also come from string constants and one-hop helper functions (static or top-level; the helper's callers are listed). Unresolved call sites are listed with file:line (an `Unresolved` entry in `--only` JSON, an `(unresolved)` row in tables), reserved names are flagged, and a property sent with several types shows them all (`number|string`). `events register` is not: there is no backend endpoint, no registration client, no terminal check and no `.appstorys-cli/registered.json`. Positions in the catalog aren't linked to their screen.
 
 The backend does not know an app's events, so registration is the core backend feature. The developer runs it whenever they choose, as often as they like, and it never runs in CI, automatically, or from an agent: show the developer everything the app tracks, get explicit approval, then send it.
 
@@ -405,14 +405,14 @@ Nothing is sent unless the developer approves twice: the selection, then the exa
 
 ### F4. `init`
 
-> **Status:** built as its own command for all four platforms, diff by default and `--apply` only on a clean git tree. Android creates the `Application` class and manifest entry if missing, inserts the call (creating `onCreate` if needed) and edits Gradle Kotlin DSL (JitPack repo, dependency, `buildConfigField`, `buildFeatures`); it falls back to `namespace` when the manifest has no `package`, leaves Groovy `.gradle` files alone, and doesn't add the `navigateToScreen` stub. Flutter inserts the call as the first statement of `main()`, which can land above `WidgetsFlutterBinding.ensureInitialized()`; `pubspec.yaml` and desugaring are manual. React Native adds the call to the root component's mount-only `useEffect` (or a new one); the npm dependency, peer dependencies, Babel plugin, root wrappers and `appstorys.d.ts` are manual. An init call that already exists is never moved. iOS writes the AppStorys_iOS SPM package into project.pbxproj (reference, project reference list, the app target's product dependency, a build file in its frameworks phase, creating the phase when there is none) and leaves a project whose app target already links the SDK alone (completing the wiring when the package is referenced but nothing links it), writes the init call with its `import AppStorys_iOS`, and wires the API key without its value (`AppStorys.xcconfig` with an empty `APPSTORYS_API_TOKEN`, plus `AppStorys-Info.plist` as INFOPLIST_FILE when the target has no Info.plist of its own); `--apply` prints an integration report and `--apply --build` compiles for the iOS Simulator. Pasting the key stays manual.
+> **Status:** built as its own command for all four platforms, diff by default and `--apply` only on a clean git tree. Android creates the `Application` class and manifest entry if missing, inserts the call (creating `onCreate` if needed) and edits Gradle Kotlin DSL (JitPack repo, dependency, `buildConfigField`, `buildFeatures`); it falls back to `namespace` when the manifest has no `package`, leaves Groovy `.gradle` files alone, and doesn't add the `navigateToScreen` stub. Flutter inserts the call in `main()` after `WidgetsFlutterBinding.ensureInitialized()` (first when `main()` does not call it), shaped for the SDK version the app resolves, and adds the SDK import; `pubspec.yaml` and desugaring are manual. React Native adds the call to the root component's mount-only `useEffect` (or a new one); the npm dependency, peer dependencies, Babel plugin, root wrappers and `appstorys.d.ts` are manual. An init call that already exists is never moved. iOS writes the AppStorys_iOS SPM package into project.pbxproj (reference, project reference list, the app target's product dependency, a build file in its frameworks phase, creating the phase when there is none) and leaves a project whose app target already links the SDK alone (completing the wiring when the package is referenced but nothing links it), writes the init call with its `import AppStorys_iOS`, and wires the API key without its value (`AppStorys.xcconfig` with an empty `APPSTORYS_API_TOKEN`, plus `AppStorys-Info.plist` as INFOPLIST_FILE when the target has no Info.plist of its own); `--apply` prints an integration report and `--apply --build` compiles for the iOS Simulator. Pasting the key stays manual.
 
 In the API-token version, init performs auth and takes the token as a parameter. Placement is unchanged from today. The CLI never chooses or reads the token: the generated init call references a build-time value using the platform's usual mechanism (table after this one), and the developer wires that value to their secret store.
 
 | Platform | Dependency change | Init location | Extra required setup |
 | --- | --- | --- | --- |
 | Android | JitPack repo in `settings.gradle(.kts)` + dependency in app module (version-catalog aware) | `Application.onCreate()`; create the class and set `android:name` in the manifest if missing | `navigateToScreen` lambda stub (required; an unset one crashes on first deep-link click) |
-| Flutter | `appstorys_sdk_3_0` in `pubspec.yaml` | `main()` after `WidgetsFlutterBinding.ensureInitialized()`, before `runApp`, not awaited (proposed; the example calls it in the first screen's `initState`) | Core library desugaring in `android/app/build.gradle(.kts)` (required by the SDK's `flutter_local_notifications` dependency) |
+| Flutter | `appstorys_sdk_3_0` in `pubspec.yaml` | `main()` after `WidgetsFlutterBinding.ensureInitialized()`, before `runApp`, not awaited (built: after that call when `main()` makes it, else first; the SDK import is added when missing) | Core library desugaring in `android/app/build.gradle(.kts)` (required by the SDK's `flutter_local_notifications` dependency) |
 | React Native | npm package + its 14 peer dependencies, using the detected package manager | Root component `useEffect` | Babel plugin; `GestureHandlerRootView` + `SafeAreaProvider` at root; `appstorys.d.ts` in `tsconfig.json` include |
 | iOS | AppStorys_iOS SPM package written into `project.pbxproj` (reference, product link, frameworks build file); the API key wired to an empty `APPSTORYS_API_TOKEN` in `AppStorys.xcconfig` | `@main` App `init` via `Task { await AppStorys.shared.appstorys(...) }`, or `application(_:didFinishLaunchingWithOptions:)` | `.withAppStorysOverlays()` on the root view |
 
@@ -421,11 +421,11 @@ In the API-token version, init performs auth and takes the token as a parameter.
 | Platform | Default reference in code | How the developer supplies the value |
 | --- | --- | --- |
 | Android | `BuildConfig.APPSTORYS_API_TOKEN` | `buildConfigField` in the app module reading `System.getenv("APPSTORYS_API_TOKEN")` or a Gradle property; the CLI proposes the field and `buildFeatures { buildConfig = true }` as a diff |
-| Flutter | `const String.fromEnvironment('APPSTORYS_API_TOKEN')` | `--dart-define=APPSTORYS_API_TOKEN=...` or `--dart-define-from-file` in their build scripts |
+| Flutter | SDK 5.0.4+ (pre-releases included): `const String.fromEnvironment('APPSTORYS_API_TOKEN')`. Up to 5.0.3, whose `initialize` takes `(appId, accountId, userId)` and no key: `const String.fromEnvironment('APPSTORYS_APP_ID')`, `const String.fromEnvironment('APPSTORYS_ACCOUNT_ID')` and `''` for the user, which the developer replaces. The version comes from `pubspec.lock`, then the `pubspec.yaml` constraint, then the pinned SDK version | `--dart-define=...` or `--dart-define-from-file` in their build scripts |
 | React Native | The app's existing config module if one is detected (e.g. `Config.APPSTORYS_API_TOKEN` from `react-native-config`); otherwise a placeholder constant with a `TODO` | Their existing env setup; the CLI never opens `.env` files |
 | iOS | `Bundle.main.object(forInfoDictionaryKey: "AppStorysAPIToken") as? String` | `init` wires it without the value: `AppStorys.xcconfig` (an empty `APPSTORYS_API_TOKEN`) as the app target's base configuration and `AppStorys-Info.plist` as its `INFOPLIST_FILE`; the developer pastes the key into `AppStorys.xcconfig`. A target that already has an xcconfig or an Info.plist of its own gets a one-line step instead — the CLI never opens or edits either. The SDK takes an API key (`initialize(apiKey:userID:)`); the plist key is the app's own way of holding it, not something the SDK reads |
 
-- `init.token_expr` in `.appstorys-cli.yaml` overrides the default with any expression, e.g. the app's own secrets wrapper.
+- `init.token_expr` in `.appstorys-cli.yaml` overrides the default with any expression, e.g. the app's own secrets wrapper. On Flutter SDKs before 5.0.4 the call takes no key, so it does not apply.
 - The CLI never reads the token's value from project files, environment or build settings. It only checks whether the argument is a string literal (`hardcoded-token` rule) or an expression.
 - Environment variables keep the token out of source control, not out of the shipped app: build-time values are compiled into the binary. This is why registration should use a separate token (Backend API requirements).
 - Push setup (Firebase, FCM token forwarding) is reported by `doctor`, not inserted by `init`.
@@ -443,7 +443,7 @@ No SDK tracks screens automatically, and screen names drive campaign delivery, s
 | --- | --- | --- | --- |
 | Android (Compose Navigation) | `overlayElements()` once in the root composable around `NavHost` | One `addOnDestinationChangedListener` calling `getScreenCampaigns(name)` via a route → name map (valid because screen state is global and the host is single) | High |
 | Android (Activities/Fragments, XML) | `overlayElements()` in each Activity's `setContent`, or `OverlayLayoutView` as layout root | `getScreenCampaigns(name)` in `onResume` / `onViewCreated` | Medium |
-| Flutter | `...overlayElements()` in each tracked screen's `Stack`; wrap the body in a `Stack` if absent (diff only, never auto-apply) | `trackScreen(name, context)` in `initState`; optional generated `NavigatorObserver` when all routes are named | Medium |
+| Flutter | `...overlayElements()` in each tracked screen's `Stack`; wrap the body in a `Stack` if absent (diff only, never auto-apply). Built: a stateless screen's route returns a generated `AppStorysScreen(name:, child:)` (`lib/appstorys_screen.dart`), which hosts the overlay and `captureScreen` inside the page under a `RepaintBoundary` | `trackScreen(name, context)` in `initState`; for a stateless screen, `AppStorysScreen` tracks in its own `initState` | Medium |
 | React Native | Wrap each screen's returned JSX in `<AppStorys.Screen name="...">`, which also tracks the screen | Covered by the wrapper; no navigation-library hook needed | High |
 | iOS (SwiftUI) | `.withAppStorysOverlays()` once on the root view | `.trackAppStorysScreen(name)` on each destination view | Medium |
 | iOS (UIKit) | `attachOverlaysToKeyWindow()` or root-view modifier | `trackAppStorysScreen(name)` in `viewDidAppear`, `untrackAppStorysScreen(name)` in `viewDidDisappear` | Medium |
@@ -710,7 +710,7 @@ integrate:
 
 Precedence: flags → env (`APPSTORYS_CLI_*`) → repo config → defaults.
 
-> **Status:** the loader follows that precedence, but commands only read `receivers`, `rules` and `init.token_expr`. `platforms`, `include`, `exclude`, `wrappers`, `naming`, `screens` and `integrate` are parsed and ignored.
+> **Status:** the loader follows that precedence and rejects unknown keys. Applied: `receivers`, `rules`, `wrappers` (`name` for a function or static method; `method` + `receivers` for an instance method; `name_arg`/`props_arg` by position or name), `screens` (`route_helpers`, `trackers`, `extra`, `ignore`, `names`), `events.classes` (event base classes) and `init` (`entry`, `after`, `token_expr`, `user_id_expr`, `app_id_expr`, `account_id_expr`). `config check` reports what each entry matches. `platforms`, `include`, `exclude`, `naming` and `integrate` are parsed and ignored.
 
 ## Build and testing
 

@@ -66,6 +66,7 @@ func Match(calls []CallExpr, file string, src []byte, platform project.Platform,
 						site.Name = text
 					} else {
 						site.Dynamic = true
+						site.NameExpr = argText(arg, src)
 					}
 				} else {
 					site.Dynamic = true
@@ -91,6 +92,9 @@ func Match(calls []CallExpr, file string, src []byte, platform project.Platform,
 			if sym.PropsArg != nil {
 				if arg, ok := FindArg(call.Args, sym.PropsArg); ok {
 					entries := lr.MapEntries(arg.Node, src)
+					if entries == nil {
+						site.PropsExpr = argText(arg, src)
+					}
 					if entries != nil {
 						site.Properties = make(map[string]PropType, len(entries))
 						for _, e := range entries {
@@ -155,4 +159,16 @@ func receiverMatches(expected, actual string, canonicalReceivers, aliasReceivers
 		return true
 	}
 	return slices.Contains(aliasReceivers, actual)
+}
+
+// argText is an argument's source text: the adapter's Text when it has one,
+// else its node's text.
+func argText(a Arg, src []byte) string {
+	if a.Text != "" {
+		return a.Text
+	}
+	if a.Node == nil {
+		return ""
+	}
+	return strings.TrimSpace(string(src[a.Node.StartByte():a.Node.EndByte()]))
 }

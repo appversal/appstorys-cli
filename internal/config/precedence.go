@@ -1,6 +1,8 @@
 package config
 
 import (
+	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,8 +43,12 @@ func Load(opts LoadOptions) (*Config, error) {
 	data, err := os.ReadFile(path)
 	switch {
 	case err == nil:
+		// Strict: a misspelled key in an editable spec must be an error, not
+		// a setting that silently does nothing.
 		var repoCfg Config
-		if err := yaml.Unmarshal(data, &repoCfg); err != nil {
+		dec := yaml.NewDecoder(bytes.NewReader(data))
+		dec.KnownFields(true)
+		if err := dec.Decode(&repoCfg); err != nil && err != io.EOF {
 			return nil, &ConfigError{Path: path, Err: err}
 		}
 		mergeConfig(&cfg, repoCfg)
@@ -94,8 +100,32 @@ func mergeConfig(base *Config, repoCfg Config) {
 	if repoCfg.Screens.Extra != nil {
 		base.Screens.Extra = repoCfg.Screens.Extra
 	}
-	if repoCfg.Init.TokenExpr != "" {
-		base.Init.TokenExpr = repoCfg.Init.TokenExpr
+	if repoCfg.Screens.Names != nil {
+		base.Screens.Names = repoCfg.Screens.Names
+	}
+	if repoCfg.Screens.RouteHelpers != nil {
+		base.Screens.RouteHelpers = repoCfg.Screens.RouteHelpers
+	}
+	if repoCfg.Screens.Trackers != nil {
+		base.Screens.Trackers = repoCfg.Screens.Trackers
+	}
+	if repoCfg.Events.Classes != nil {
+		base.Events.Classes = repoCfg.Events.Classes
+	}
+	for _, f := range []struct {
+		dst *string
+		src string
+	}{
+		{&base.Init.TokenExpr, repoCfg.Init.TokenExpr},
+		{&base.Init.AppIDExpr, repoCfg.Init.AppIDExpr},
+		{&base.Init.AccountIDExpr, repoCfg.Init.AccountIDExpr},
+		{&base.Init.UserIDExpr, repoCfg.Init.UserIDExpr},
+		{&base.Init.Entry, repoCfg.Init.Entry},
+		{&base.Init.After, repoCfg.Init.After},
+	} {
+		if f.src != "" {
+			*f.dst = f.src
+		}
 	}
 	if repoCfg.Integrate.MinConfidence != 0 {
 		base.Integrate.MinConfidence = repoCfg.Integrate.MinConfidence

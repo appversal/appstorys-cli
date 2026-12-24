@@ -43,6 +43,16 @@ type CallSite struct {
 	Via             string // the SDK symbol actually matched, e.g. "AppStorys.trackEvents"
 	Position        string // widget position(s), comma-joined if more than one
 	Platform        project.Platform
+	// NameExpr is the source text of a name argument that isn't a literal
+	// (`ShopEvents.checkout`, `name`), so a later pass can resolve it.
+	NameExpr string `json:",omitempty"`
+	// PropsExpr is the source text of a properties argument that isn't a
+	// map literal (`props`).
+	PropsExpr string `json:",omitempty"`
+	// ResolvedFrom names how a non-literal name was determined: the
+	// constant it reads (`ShopEvents.checkout`) or the helper it was passed
+	// through (`Analytics.log`). Empty for a literal.
+	ResolvedFrom string `json:",omitempty"`
 }
 
 // CallExpr is a language-agnostic view of one call or constructor
@@ -79,6 +89,9 @@ func (c CallExpr) ReceiverPath() string {
 type Arg struct {
 	Name string
 	Node *sitter.Node
+	// Text is the argument's whole source text (`ShopEvents.checkout`), when
+	// the language adapter provides it; Node may be only its leading node.
+	Text string
 }
 
 // MapEntry is one key/value pair inside a matched map/dict literal

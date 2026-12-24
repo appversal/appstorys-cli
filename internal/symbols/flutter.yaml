@@ -11,6 +11,15 @@ symbols:
     call: AppStorys.trackScreen
     name_arg: {positional: 0}
     positions_arg: {positional: 3}
+  # AppStorysScreen is the widget `integrate` generates (lib/appstorys_screen.dart):
+  # a route returns AppStorysScreen(name: 'Cart', child: MyCart()), which tracks
+  # the screen in its initState and hosts its campaigns. Each use is a screen
+  # and an overlay host.
+  - concept: screen
+    constructor: AppStorysScreen
+    name_arg: {named: name}
+  - concept: overlay-host
+    constructor: AppStorysScreen
   - concept: event
     call: AppStorys.trackEvents
     name_arg: {named: event}

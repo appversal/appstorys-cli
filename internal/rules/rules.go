@@ -77,7 +77,7 @@ func reservedEventName(sites []extract.CallSite, m *symbols.Map, add adder) {
 			continue
 		}
 		if reserved[s.Name] {
-			add("reserved-event-name", s, "%q is a reserved SDK event name and cannot be used as a custom event", s.Name)
+			add("reserved-event-name", s, "%q is the name of one of the SDK's own events: a custom event with it is still sent, but counted together with the SDK's own %q events; rename it", s.Name, s.Name)
 		}
 	}
 }
@@ -105,7 +105,7 @@ func emptyAndDynamicName(sites []extract.CallSite, add adder) {
 			continue
 		}
 		if s.Dynamic {
-			add("dynamic-name", s, "%s name is not a literal and cannot be registered", s.Kind)
+			add("dynamic-name", s, "%s name is computed at runtime, so the CLI can't list it (events list shows it as unresolved); the dashboard learns it only once it is sent", s.Kind)
 			continue
 		}
 		if s.Name == "" {

@@ -3,6 +3,12 @@
 // repo config -> defaults.
 package config
 
+import (
+	"fmt"
+
+	"gopkg.in/yaml.v3"
+)
+
 // Config is the parsed shape of .appstorys-cli.yaml.
 type Config struct {
 	Version   int               `yaml:"version"`
@@ -14,6 +20,7 @@ type Config struct {
 	Naming    NamingConfig      `yaml:"naming,omitempty"`
 	Rules     map[string]string `yaml:"rules,omitempty"`
 	Screens   ScreensConfig     `yaml:"screens,omitempty"`
+	Events    EventsConfig      `yaml:"events,omitempty"`
 	Init      InitConfig        `yaml:"init,omitempty"`
 	Integrate IntegrateConfig   `yaml:"integrate,omitempty"`
 	API       APIConfig         `yaml:"api,omitempty"`
@@ -40,30 +47,126 @@ type LinkConfig struct {
 	PathKey string `yaml:"path_key,omitempty"`
 }
 
-// WrapperConfig describes one of the app's own helper functions around an
-// SDK call, so extractors recognize it as if it were the SDK symbol
-// itself.
+// WrapperConfig describes one of the app's own helpers around an SDK call,
+// so scans read the names at its call sites as if it were the SDK call:
+//
+//   - name: a top-level function (`logEvent`) or a static method
+//     (`Analytics.log`), matched exactly at the call.
+//   - method + receivers: an instance method, matched by the method name on
+//     one of the listed receiver expressions (`analyticsRepository`,
+//     `_analytics`), since a call doesn't say its receiver's class.
+//
+// name_arg and props_arg point at the helper's arguments by position (0) or
+// by name (event).
 type WrapperConfig struct {
-	Name     string `yaml:"name"`
-	Concept  string `yaml:"concept"`
-	NameArg  int    `yaml:"name_arg"`
-	PropsArg int    `yaml:"props_arg"`
+	Name      string   `yaml:"name,omitempty"`
+	Method    string   `yaml:"method,omitempty"`
+	Receivers []string `yaml:"receivers,omitempty"`
+	Concept   string   `yaml:"concept"`
+	NameArg   ArgSpec  `yaml:"name_arg"`
+	PropsArg  *ArgSpec `yaml:"props_arg,omitempty"`
 }
+
+// ArgSpec points at a call argument: a YAML integer is a position, a string
+// is a parameter name.
+type ArgSpec struct {
+	Position *int
+	Named    string
+}
+
+// UnmarshalYAML accepts `0` or `event`.
+func (a *ArgSpec) UnmarshalYAML(n *yaml.Node) error {
+	var i int
+	if err := n.Decode(&i); err == nil {
+		a.Position = &i
+		return nil
+	}
+	var s string
+	if err := n.Decode(&s); err != nil || s == "" {
+		return fmt.Errorf("line %d: an argument is a position (0) or a parameter name (event)", n.Line)
+	}
+	a.Named = s
+	return nil
+}
+
+// MarshalYAML writes the form UnmarshalYAML reads.
+func (a ArgSpec) MarshalYAML() (any, error) {
+	if a.Position != nil {
+		return *a.Position, nil
+	}
+	return a.Named, nil
+}
+
+// IsSet reports whether the spec points at an argument.
+func (a ArgSpec) IsSet() bool { return a.Position != nil || a.Named != "" }
 
 // NamingConfig holds naming-convention preferences used by lint rules.
 type NamingConfig struct {
 	Events string `yaml:"events,omitempty"`
 }
 
-// ScreensConfig lets the developer correct static screen discovery.
+// ScreensConfig tells screen discovery what it can't infer.
 type ScreensConfig struct {
+	// Ignore lists widget classes (or screen names) that are never screens.
 	Ignore []string `yaml:"ignore,omitempty"`
-	Extra  []string `yaml:"extra,omitempty"`
+	// Extra lists widget classes that are screens even though no route the
+	// CLI reads shows them.
+	Extra []string `yaml:"extra,omitempty"`
+	// Names maps a widget class to the screen name to track it as, instead of
+	// the name derived from the class.
+	Names map[string]string `yaml:"names,omitempty"`
+	// RouteHelpers are the app's own calls that take the screen widget and
+	// build its route (`buildScreenRoute(screen: X())`).
+	RouteHelpers []RouteHelperConfig `yaml:"route_helpers,omitempty"`
+	// Trackers are the app's own widgets that already track a screen and host
+	// its overlays, the way AppStorysScreen does.
+	Trackers []TrackerConfig `yaml:"trackers,omitempty"`
 }
 
-// InitConfig overrides how the generated init call reads its token.
+// RouteHelperConfig is a call whose widget_arg argument is the screen.
+type RouteHelperConfig struct {
+	Call      string  `yaml:"call"`
+	WidgetArg ArgSpec `yaml:"widget_arg"`
+}
+
+// TrackerConfig is a widget constructor that tracks the screen named by
+// name_arg and hosts its overlays.
+type TrackerConfig struct {
+	Widget  string  `yaml:"widget"`
+	NameArg ArgSpec `yaml:"name_arg"`
+}
+
+// EventsConfig tells event discovery what it can't infer.
+type EventsConfig struct {
+	// Classes are event objects: every subclass of Base whose constructor
+	// passes a literal name to the base constructor is an event.
+	Classes []EventClassConfig `yaml:"classes,omitempty"`
+}
+
+// EventClassConfig names an event base class and which argument of its
+// constructor holds the event name (and properties).
+type EventClassConfig struct {
+	Base     string   `yaml:"base"`
+	NameArg  ArgSpec  `yaml:"name_arg"`
+	PropsArg *ArgSpec `yaml:"props_arg,omitempty"`
+}
+
+// InitConfig tells init where the call goes and what it passes.
 type InitConfig struct {
+	// TokenExpr is the API key expression (SDK 5.0.4+), e.g. `Env.appstorysKey`.
 	TokenExpr string `yaml:"token_expr,omitempty"`
+	// AppIDExpr and AccountIDExpr replace the --dart-define reads (SDK before
+	// 5.0.4).
+	AppIDExpr     string `yaml:"app_id_expr,omitempty"`
+	AccountIDExpr string `yaml:"account_id_expr,omitempty"`
+	// UserIDExpr is the signed-in user's id, when it's known where init runs.
+	UserIDExpr string `yaml:"user_id_expr,omitempty"`
+	// Entry is the function the call goes in (`main`, `bootstrap`,
+	// `AppBootstrap.run`), when the CLI's choice is wrong.
+	Entry string `yaml:"entry,omitempty"`
+	// After puts the call after the first statement in Entry containing this
+	// text, e.g. `await Firebase.initializeApp(`.
+	After string `yaml:"after,omitempty"`
 }
 
 // IntegrateConfig holds defaults for the `integrate` command.
