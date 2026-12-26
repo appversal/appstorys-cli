@@ -29,7 +29,7 @@ const (
 // CallSite is one recognized AppStorys SDK call, matched against a
 // concept in the platform's symbol map.
 type CallSite struct {
-	Kind       string // init | screen | event | overlay-host | placement | tag
+	Kind       string // init | screen | event | overlay-host | placement | tag | misuse (a method the SDK doesn't have)
 	Name       string // literal value, empty if Dynamic
 	Dynamic    bool
 	Properties map[string]PropType
@@ -44,7 +44,8 @@ type CallSite struct {
 	Position        string // widget position(s), comma-joined if more than one
 	Platform        project.Platform
 	// NameExpr is the source text of a name argument that isn't a literal
-	// (`ShopEvents.checkout`, `name`), so a later pass can resolve it.
+	// (`ShopEvents.checkout`, `name`), so a later pass can resolve it. In a
+	// finished scan the values in it are hidden, as in the next two.
 	NameExpr string `json:",omitempty"`
 	// PropsExpr is the source text of a properties argument that isn't a
 	// map literal (`props`).
@@ -53,6 +54,16 @@ type CallSite struct {
 	// constant it reads (`ShopEvents.checkout`) or the helper it was passed
 	// through (`Analytics.log`). Empty for a literal.
 	ResolvedFrom string `json:",omitempty"`
+	// Unread says why an event's name isn't known although the source has it
+	// (its helper's calls or its package can't be read), and Fix what to do.
+	Unread string `json:",omitempty"`
+	Fix    string `json:",omitempty"`
+	// Partial is true for a call that also has sites with a name: this one
+	// stands for the names it can have at runtime.
+	Partial bool `json:",omitempty"`
+	// PropsMisplaced is true for an event that passes its properties where the
+	// SDK takes the campaign ID.
+	PropsMisplaced bool `json:",omitempty"`
 }
 
 // CallExpr is a language-agnostic view of one call or constructor

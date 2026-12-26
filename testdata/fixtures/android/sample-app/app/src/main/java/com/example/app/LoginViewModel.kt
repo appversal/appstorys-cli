@@ -1,5 +1,7 @@
 package com.example.app
 
+import com.appversal.appstorys.AppStorys
+
 class LoginViewModel {
     fun submit() {
         AppStorys.trackEvents(event = "Login", metadata = mapOf("method" to "email"))

@@ -166,7 +166,7 @@ struct SettingsTab: View {
 	}
 
 	haptic := readRootFile(t, root, "Sources/T/HapticSettingsView.swift")
-	if !strings.Contains(haptic, "    #endif\n    .trackAppStorysScreen(\"Haptic Settings\")\n  }") {
+	if !strings.Contains(haptic, "    #endif\n    .trackAppStorysScreen(\"Haptics\")\n  }") {
 		t.Errorf("a chain with an #if block is not tracked after its #endif:\n%s", haptic)
 	}
 

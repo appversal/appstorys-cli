@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"testing"
 )
@@ -223,8 +224,8 @@ func TestSwiftPackagesPinWinsOverTheRequirement(t *testing.T) {
 // resolved: reporting "no dependency" from an unreadable file is the failure
 // this reader exists to avoid.
 func TestSwiftPackagesReadsTheWorkspacePinWithoutTheProject(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("chmod 000 does not make a file unreadable for root")
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("chmod 000 does not make a file unreadable for root, or on Windows")
 	}
 	dir := t.TempDir()
 	writePBX(t, dir, pbxPackageRef("Appstorys_iOS", "https://github.com/appversal/Appstorys_iOS.git", "5.0.0"))

@@ -1,6 +1,6 @@
 import React from 'react';
 import { View } from 'react-native';
-import AppStorys from '@appstorys/appstorys-react-native';
+import { AppStorys } from '@appstorys/appstorys-react-native';
 
 function submit() {
   AppStorys.trackEvent('Login', undefined, { method: 'email' });

@@ -8,15 +8,31 @@ version: 1
 #   entry: bootstrap                  # function the call goes in: main, bootstrap, AppBootstrap.run
 #   after: "await Firebase.initializeApp("   # put it after the first statement containing this
 #   token_expr: Env.appstorysKey      # the API key, read your way (envied, dotenv, flavor config)
-#   user_id_expr: currentUser.id      # the signed-in user's id, if known where init runs
+#   user_id_expr: currentUser.id      # the signed-in user's id, if known where init runs (not Android)
+#   key_confirmed: true               # you have set the API key where init reads it, in every
+#                                     #   build. The CLI doesn't look, so status waits for your word
 #   app_id_expr: Env.appstorysAppId   # SDKs before 5.0.4 only
 #   account_id_expr: Env.appstorysAccountId
+
+# --- What the CLI reads ------------------------------------------------------
+# platforms: [ios]                    # only these: android, flutter, react-native, ios
+# include: [Sources, "lib/**/*.dart"] # only source files here: paths from the app's root, or a bare
+#                                     #   name for a file or folder anywhere
+# exclude: [Sources/Legacy, "*.g.dart"]   # and none of these; exclude wins
+# integrate:
+#   min_confidence: 0.6               # leave out less certain suggestions (--min-confidence wins)
 
 # --- Screens: what counts as a screen, and what it's called -----------------
 # screens:
 #   route_helpers:                    # your calls that take the screen widget and build its route
 #     - call: buildScreenRoute        # buildScreenRoute(screen: const SettingsScreen())
 #       widget_arg: screen            # a parameter name, or a position (0)
+#     - call: addScreen               # React Native: addScreen('Home', {}, HomeScreen)
+#       widget_arg: 2                 # the component: a position, a JSX prop, or 0.component for a
+#       name_arg: 0                   #   property of an object argument; name_arg is the screen's name
+#   route_tables:                     # React Native: objects mapping screen names to components
+#     - object: routeScreens          # const routeScreens = { Home: { Component: HomeScreen } }
+#       component_key: Component      # leave out when the values are the components
 #   trackers:                         # your widgets that already track a screen and host overlays
 #     - widget: TrackedPage           # TrackedPage(title: 'Checkout', child: ...)
 #       name_arg: title
@@ -31,6 +47,8 @@ version: 1
 #     concept: event
 #     name_arg: 0                     # Analytics.log('signup', {...})
 #     props_arg: 1
+#   - name: trackEvent                # React Native, an event sent as an object:
+#     name_arg: 0.action              # trackEvent({ action: 'tapped', id })
 #   - method: track                   # an instance method, on these receivers
 #     receivers: [analyticsRepository, _analyticsRepository]
 #     concept: event
@@ -45,3 +63,12 @@ version: 1
 # receivers: [App.appStorys]          # other names your code uses for the SDK singleton
 # rules:                              # override a lint rule's severity: error | warning | info | off
 #   pii-property: error
+
+# --- Sweep: leads you read and decided to leave ------------------------------
+# sweep:                              # written by `appstorys-cli sweep dismiss <id> --reason "..."`
+#   dismissed:
+#     - id: 3f9a1c7e                  # only the id is matched
+#       kind: screen-elsewhere
+#       symbol: SplashScreen
+#       reason: shown for under a second at launch
+#       # count: 12                   # for a group: it comes back when it has more leads

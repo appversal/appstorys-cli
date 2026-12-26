@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
 
@@ -31,7 +32,7 @@ func planInitSwift(app *App, sites []extract.CallSite) ([]suggest.Suggestion, er
 	if err != nil {
 		return nil, err
 	}
-	entry, ok := swift.AppEntryPoint(classes)
+	entry, ok := swift.AppEntryPoint(appTargetClasses(app, classes))
 	if !ok {
 		return nil, &CLIError{Code: ExitProjectUnsupported, Err: fmt.Errorf(
 			"no @main App or app delegate found to host the init call")}
@@ -41,6 +42,12 @@ func planInitSwift(app *App, sites []extract.CallSite) ([]suggest.Suggestion, er
 	if tokenExpr == "" {
 		tokenExpr = `(Bundle.main.object(forInfoDictionaryKey: "AppStorysAPIToken") as? String) ?? ""`
 	}
+
+	userID := app.Config.Init.UserIDExpr
+	if userID == "" {
+		userID = `""`
+	}
+	call := fmt.Sprintf("AppStorys.initialize(apiKey: %s, userID: %s)", tokenExpr, userID)
 
 	file := entry.File
 	tree, data, closeFn, err := parseSwiftFile(app.Root, file)
@@ -63,7 +70,7 @@ func planInitSwift(app *App, sites []extract.CallSite) ([]suggest.Suggestion, er
 			Kind:       "init",
 			File:       file,
 			InsertAt:   at,
-			Snippet:    fmt.Sprintf("\n%sAppStorys.initialize(apiKey: %s, userID: \"\")", statementIndent(data, at, swift.IndentUnit(data)), tokenExpr),
+			Snippet:    "\n" + statementIndent(data, at, swift.IndentUnit(data)) + separated(data, at, call),
 			Anchor:     entry.Name,
 			Reason:     fmt.Sprintf("Add the AppStorys init call to %s's init", entry.Name),
 			Confidence: 0.8,
@@ -77,7 +84,12 @@ func planInitSwift(app *App, sites []extract.CallSite) ([]suggest.Suggestion, er
 	}
 	unit := swift.IndentUnit(data)
 	member := swift.LineIndent(data, at) + unit
-	snippet := fmt.Sprintf("\n%sinit() {\n%[1]s%[2]sAppStorys.initialize(apiKey: %[3]s, userID: \"\")\n%[1]s}\n", member, unit, tokenExpr)
+	head, super := "init() {", ""
+	if !slices.Contains(entry.Supertypes, "App") {
+		// An app delegate is a class derived from NSObject, which has an init().
+		head, super = "override init() {", member+unit+"super.init()\n"
+	}
+	snippet := fmt.Sprintf("\n%s%s\n%s%[1]s%[4]s%[5]s\n%[1]s}\n", member, head, super, unit, call)
 	return append([]suggest.Suggestion{{
 		ID:         suggest.StableID("init", file, "new-init-"+entry.Name),
 		Kind:       "init",
@@ -119,8 +131,15 @@ func iosImportSuggestion(tree *sitter.Tree, data []byte, file string) ([]suggest
 	}}, nil
 }
 
-// iosManualSteps is the key step when init did not wire the key itself — an init
-// call it did not write, or init.token_expr. The SDK takes the key as an argument (it reads no Info.plist key of
+// iosUserIDStep is what is left to do about the generated call's userID.
+const iosUserIDStep = `the generated call passes userID: "": replace it with the signed-in user's id once you have it (or set init.user_id_expr)`
+
+// iosTokenExprStep is the key step when the generated call reads the key with
+// init.token_expr: the app has its own wiring.
+const iosTokenExprStep = "make sure what init.token_expr reads holds the AppStorys API key in every build configuration — the CLI never chooses, reads or stores it"
+
+// iosManualSteps is the key step when the call reads the AppStorysAPIToken
+// Info.plist key and init did not wire it. The SDK takes the key as an argument (it reads no Info.plist key of
 // its own), so the generated call reads a build-time value — the same shape
 // the other platforms use — and the developer supplies it there.
 const iosManualSteps = "map an .xcconfig build setting (or the AppStorysAPIToken Info.plist key directly) to the key the generated call reads — the CLI never chooses, reads or stores it, and never edits Info.plist"

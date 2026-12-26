@@ -1,124 +1,115 @@
 package ts
 
-import "testing"
+import (
+	"sort"
+	"strings"
+	"testing"
+)
 
-const navFixtureSrc = `
-import { AppRegistry } from 'react-native';
-import App from './App';
-
-AppRegistry.registerComponent('MyApp', () => App);
-
-function AppNavigator() {
-  return (
-    <Stack.Navigator>
-      <Stack.Screen name="Home" component={HomeScreen} />
-      <Stack.Screen name="Settings" component={SettingsScreen} />
-    </Stack.Navigator>
-  );
-}
-
-const HomeScreen = () => {
-  return (
-    <View>
-      <Text>Home</Text>
-    </View>
-  );
-};
-
-export default function SettingsScreen() {
-  return <View><Text>Settings</Text></View>;
-}
-`
-
-func TestComponents(t *testing.T) {
-	tree := parse(t, navFixtureSrc)
-	defer tree.Close()
-
-	components := Components(tree, []byte(navFixtureSrc), "App.tsx")
-	byName := map[string]ComponentInfo{}
-	for _, c := range components {
-		byName[c.Name] = c
+// routes renders Routes as "name -> component" lines, the name's source in
+// braces when it isn't a literal.
+func routes(m *Module, helpers []RouteHelper, tables []RouteTable) string {
+	var out []string
+	for _, r := range Routes(m, helpers, tables) {
+		name := r.Name
+		if name == "" && r.NameNode != nil {
+			name = "{" + m.Text(r.NameNode) + "}"
+		}
+		out = append(out, name+" -> "+m.Text(Unwrap(r.Component)))
 	}
+	sort.Strings(out)
+	return strings.Join(out, "\n")
+}
 
-	for _, name := range []string{"AppNavigator", "HomeScreen", "SettingsScreen"} {
-		if _, ok := byName[name]; !ok {
-			t.Errorf("component %q not found; got %+v", name, components)
+func TestRoutes(t *testing.T) {
+	two, zero := 2, 0
+	for name, tc := range map[string]struct {
+		src     string
+		helpers []RouteHelper
+		tables  []RouteTable
+		want    string
+	}{
+		"JSX": {
+			src: `const N = () => (<Stack.Navigator>
+  <Stack.Screen name="Home" component={HomeScreen} />
+  <Stack.Screen name={ScreenName.Settings} component={SettingsScreen} />
+</Stack.Navigator>);`,
+			want: "Home -> HomeScreen\n{ScreenName.Settings} -> SettingsScreen",
+		},
+		"getComponent": { // bluesky
+			src:  `const n = <Stack.Screen name="Lists" getComponent={() => ListsScreen} options={{}} />;`,
+			want: "Lists -> ListsScreen",
+		},
+		"static": {
+			src: `const S = createNativeStackNavigator({ screens: {
+  Home: HomeScreen,
+  'Quoted': QuotedScreen,
+  Settings: { screen: SettingsScreen, options: { title: 'Settings' } },
+  ProfileView,
+} });`,
+			want: "Home -> HomeScreen\nProfileView -> ProfileView\nQuoted -> QuotedScreen\nSettings -> SettingsScreen",
+		},
+		"static with a screen factory": { // rocketchat
+			src:  `const S = createNativeStackNavigator({ screens: { Room: createNativeStackScreen({ screen: RoomView, options: {} }) } });`,
+			want: "Room -> RoomView",
+		},
+		"other calls with screens": {
+			src:  `const c = buildSomething({ screens: { Home: HomeScreen } });`,
+			want: "",
+		},
+		"route table": { // eigen
+			src:    `export const routeScreens = { Home: { Component: HomeContainer, options: {} }, About: { Component: About } };`,
+			tables: []RouteTable{{Object: "routeScreens", ComponentKey: "Component"}},
+			want:   "About -> About\nHome -> HomeContainer",
+		},
+		"route helper": {
+			src:     `addScreen("Home", {}, HomeScreen);`,
+			helpers: []RouteHelper{{Call: "addScreen", Name: ArgPointer{Pos: &zero}, Component: ArgPointer{Pos: &two}}},
+			want:    "Home -> HomeScreen",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := routes(module(t, tc.src), tc.helpers, tc.tables); got != tc.want {
+				t.Errorf("got:\n%s\nwant:\n%s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRoutesWix(t *testing.T) { // mattermost v2.32
+	m := module(t, `
+Navigation.setLazyComponentRegistrator((screenName) => {
+  let screen;
+  switch (screenName) {
+    case Screens.ABOUT:
+      screen = withServerDatabase(require('@screens/about').default);
+      break;
+  }
+});
+Navigation.registerComponent(Screens.HOME, () => HomeScreen);
+`)
+	got := routes(m, nil, nil)
+	for _, want := range []string{"{Screens.ABOUT} -> ", "{Screens.HOME} -> "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
-
-	home := byName["HomeScreen"]
-	if home.ReturnJSXStart == 0 || home.ReturnJSXEnd == 0 {
-		t.Errorf("HomeScreen ReturnJSX range = [%d,%d], want a resolved range", home.ReturnJSXStart, home.ReturnJSXEnd)
-	}
-	jsxText := navFixtureSrc[home.ReturnJSXStart:home.ReturnJSXEnd]
-	if jsxText[:5] != "<View" {
-		t.Errorf("HomeScreen returned JSX text = %q, want it to start with <View", jsxText)
-	}
-
-	settings := byName["SettingsScreen"]
-	if settings.ReturnJSXStart == 0 || settings.ReturnJSXEnd == 0 {
-		t.Errorf("SettingsScreen ReturnJSX range = [%d,%d], want a resolved range", settings.ReturnJSXStart, settings.ReturnJSXEnd)
-	}
-
-	// AppNavigator's return is a nested Stack.Navigator/.Screen tree,
-	// not a plain component's own markup — still a "simple shape" by
-	// our rule (a single top-level JSX expression), which is fine:
-	// nothing will ever propose wrapping AppNavigator itself since it's
-	// never named as a NavRoute's ComponentName.
-	nav := byName["AppNavigator"]
-	if nav.ReturnJSXStart == 0 {
-		t.Errorf("AppNavigator ReturnJSX range unresolved, want resolved (single parenthesized JSX return)")
-	}
 }
 
-func TestAppRegistryComponent(t *testing.T) {
-	tree := parse(t, navFixtureSrc)
-	defer tree.Close()
-
-	name, found := AppRegistryComponent(tree, []byte(navFixtureSrc))
-	if !found || name != "App" {
-		t.Errorf("AppRegistryComponent() = (%q, %v), want (\"App\", true)", name, found)
-	}
-}
-
-func TestAppRegistryComponentBareIdentifier(t *testing.T) {
-	src := `AppRegistry.registerComponent('MyApp', App);`
-	tree := parse(t, src)
-	defer tree.Close()
-
-	name, found := AppRegistryComponent(tree, []byte(src))
-	if !found || name != "App" {
-		t.Errorf("AppRegistryComponent() = (%q, %v), want (\"App\", true)", name, found)
-	}
-}
-
-func TestAppRegistryComponentNotFound(t *testing.T) {
-	src := `function App() { return null; }`
-	tree := parse(t, src)
-	defer tree.Close()
-
-	if _, found := AppRegistryComponent(tree, []byte(src)); found {
-		t.Error("AppRegistryComponent() found = true, want false")
-	}
-}
-
-func TestNavigatorScreens(t *testing.T) {
-	tree := parse(t, navFixtureSrc)
-	defer tree.Close()
-
-	routes := NavigatorScreens(tree, []byte(navFixtureSrc))
-	if len(routes) != 2 {
-		t.Fatalf("NavigatorScreens() = %d routes, want 2: %+v", len(routes), routes)
-	}
-
-	byRoute := map[string]NavRoute{}
-	for _, r := range routes {
-		byRoute[r.RouteName] = r
-	}
-	if byRoute["Home"].ComponentName != "HomeScreen" {
-		t.Errorf("Home route component = %q, want HomeScreen", byRoute["Home"].ComponentName)
-	}
-	if byRoute["Settings"].ComponentName != "SettingsScreen" {
-		t.Errorf("Settings route component = %q, want SettingsScreen", byRoute["Settings"].ComponentName)
+func TestRegistrations(t *testing.T) {
+	for src, want := range map[string]string{
+		`AppRegistry.registerComponent('MyApp', () => App);`: "App",
+		`AppRegistry.registerComponent('MyApp', App);`:       "App",
+		`registerRootComponent(App);`:                        "App",
+		`function App() { return null; }`:                    "",
+	} {
+		m := module(t, src)
+		got := ""
+		for _, r := range Registrations(m) {
+			got = m.Text(LazyValue(r.Component, m.Src))
+		}
+		if got != want {
+			t.Errorf("%s registers %q, want %q", src, got, want)
+		}
 	}
 }

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/appversal/appstorys-cli/internal/lang/androidxml"
@@ -31,7 +30,7 @@ func TestDerivePackageNeitherManifestNorNamespace(t *testing.T) {
 	// No manifest package AND no app/build.gradle.kts at all: should
 	// fail clearly rather than guess a package.
 	root := t.TempDir()
-	manifestPath := filepath.Join("app", "src", "main", "AndroidManifest.xml")
+	manifestPath := "app/src/main/AndroidManifest.xml"
 
 	_, err := derivePackage(root, manifestPath, androidxml.ManifestInfo{})
 	if err == nil {

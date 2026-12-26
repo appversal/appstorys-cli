@@ -1,5 +1,8 @@
 platform: flutter
 sdk_version: "5.0.2"
+# Its source was compared with 5.0.2's: the same public calls, parameters and
+# types (it adds device-attribute syncing, which trackScreen waits for).
+also_supported: ["5.0.3"]
 import: package:appstorys_sdk_3_0/appstorys.dart
 receivers: [AppStorys]
 symbols:
@@ -34,11 +37,11 @@ symbols:
   # alongside widgets(position:) as Flutter's inline placements.
   - concept: placement
     call: AppStorys.stories
-  - concept: tag
+  # The SDK finds a tooltip's target, and captures elements, by any
+  # ValueKey<String> on screen. A key the app has for itself looks the same, so
+  # these aren't tags: scan only lists them when asked to.
+  - concept: widget-key
     constructor: ValueKey
-    # Not in the spec's excerpt (explicitly marked "(excerpt)"), but the
-    # concept map table confirms the shape: ValueKey<String> takes the
-    # tag name as its constructor argument.
     name_arg: {positional: 0}
 reserved_events: [viewed, clicked, closed, "csat captured", "survey captured",
                   shared, SurveySubmitted, SurveyDismissed, ThankYouCTAClicked]

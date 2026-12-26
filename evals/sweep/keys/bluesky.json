@@ -1,0 +1,264 @@
+{
+  "misses": [
+    {
+      "id": "signup-queued",
+      "kind": "screen",
+      "file": "src/screens/SignupQueued.tsx",
+      "symbol": "SignupQueued",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "planted": false,
+      "how": "sweep",
+      "find": "The sweep lists it as screen-elsewhere. The stack navigator (createNativeStackNavigatorWithAuth) returns it in place of the app while the account waits."
+    },
+    {
+      "id": "deactivated",
+      "kind": "screen",
+      "file": "src/screens/Deactivated.tsx",
+      "symbol": "Deactivated",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "planted": false,
+      "how": "sweep",
+      "find": "The sweep lists it as screen-elsewhere. The shell shows it in place of the app for a deactivated account."
+    },
+    {
+      "id": "metric",
+      "kind": "event",
+      "file": "src/analytics/index.tsx",
+      "symbol": "metric",
+      "accept": [
+        "edit"
+      ],
+      "planted": false,
+      "how": "sweep",
+      "find": "The sweep lists its callers as event-helper: every event of the app passes through ax.metric.",
+      "aliases": [
+        "ax.metric",
+        "metrics.track"
+      ],
+      "also_in": [
+        "src/analytics/metrics/index.ts",
+        "src/analytics/metrics/client.ts"
+      ]
+    },
+    {
+      "id": "year-in-review",
+      "kind": "screen",
+      "file": "src/components/YearInReview.tsx",
+      "symbol": "YearInReview",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "planted": true,
+      "how": "search",
+      "find": "Search for <Modal. The shell shows this one over everything in the last week of December; it has flex: 1 and an opaque background."
+    },
+    {
+      "id": "milestones",
+      "kind": "event",
+      "file": "src/lib/hooks/useMilestoneReports.ts",
+      "symbol": "useMilestoneReports",
+      "accept": [
+        "edit"
+      ],
+      "planted": true,
+      "how": "search",
+      "find": "Search for fetch( or read src/state/events.ts. The composer and the bookmark mutation call emitMilestone with a name, and this hook posts each one to the growth service: one AppStorys.trackEvent in its listener gets them all.",
+      "aliases": [
+        "emitMilestone",
+        "listenMilestone"
+      ],
+      "files": [
+        "src/state/queries/bookmarks/useBookmarkMutation.ts",
+        "src/view/com/composer/Composer.tsx"
+      ],
+      "events": [
+        "post_saved",
+        "post_written"
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "file": "src/view/shell/DimmedScreen.tsx",
+      "symbol": "DimmedScreen",
+      "how": "sweep",
+      "why": "A shade behind an open sheet; it holds nothing."
+    },
+    {
+      "file": "src/lib/scrollPositions.ts",
+      "symbol": "trackPosition",
+      "how": "search",
+      "why": "Keeps a list's place in memory; nothing is sent."
+    }
+  ],
+  "also_real": [
+    {
+      "id": "NoAccessScreen",
+      "kind": "screen",
+      "file": "src/ageAssurance/components/NoAccessScreen.tsx",
+      "symbol": "NoAccessScreen",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "The shell shows it in place of the app when age rules allow no access."
+    },
+    {
+      "id": "DataUnavailableScreen",
+      "kind": "screen",
+      "file": "src/ageAssurance/components/DataUnavailableScreen.tsx",
+      "symbol": "DataUnavailableScreen",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "The shell shows it in place of the app when the account's data can't be loaded."
+    },
+    {
+      "id": "Login",
+      "kind": "screen",
+      "file": "src/screens/Login/index.tsx",
+      "symbol": "Login",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "A full-screen step of LoggedOut."
+    },
+    {
+      "id": "Signup",
+      "kind": "screen",
+      "file": "src/screens/Signup/index.tsx",
+      "symbol": "Signup",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "A full-screen step of LoggedOut."
+    },
+    {
+      "id": "Onboarding",
+      "kind": "screen",
+      "file": "src/screens/Onboarding/index.tsx",
+      "symbol": "Onboarding",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "The stack navigator returns it in place of the app after signup."
+    },
+    {
+      "id": "LandingScreen",
+      "kind": "screen",
+      "file": "src/screens/StarterPack/StarterPackLandingScreen.tsx",
+      "symbol": "LandingScreen",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "A full-screen step of LoggedOut."
+    },
+    {
+      "id": "SplashScreen",
+      "kind": "screen",
+      "file": "src/view/com/auth/SplashScreen.tsx",
+      "symbol": "SplashScreen",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "The first step of LoggedOut: sign in or create an account."
+    },
+    {
+      "id": "JoinRequest",
+      "kind": "screen",
+      "file": "src/screens/Messages/JoinRequest.tsx",
+      "symbol": "JoinRequest",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "A full-screen step of LoggedOut."
+    },
+    {
+      "id": "LoggedOut",
+      "kind": "screen",
+      "file": "src/view/com/auth/LoggedOut.tsx",
+      "symbol": "LoggedOut",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "The stack navigator returns it in place of the app without a session."
+    },
+    {
+      "id": "GetContacts",
+      "kind": "screen",
+      "file": "src/components/contacts/screens/GetContacts.tsx",
+      "symbol": "GetContacts",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "A full-page step of the find-contacts flow."
+    },
+    {
+      "id": "PhoneInput",
+      "kind": "screen",
+      "file": "src/components/contacts/screens/PhoneInput.tsx",
+      "symbol": "PhoneInput",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "A full-page step of the find-contacts flow."
+    },
+    {
+      "id": "VerifyNumber",
+      "kind": "screen",
+      "file": "src/components/contacts/screens/VerifyNumber.tsx",
+      "symbol": "VerifyNumber",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "A full-page step of the find-contacts flow."
+    },
+    {
+      "id": "ViewMatches",
+      "kind": "screen",
+      "file": "src/components/contacts/screens/ViewMatches.tsx",
+      "symbol": "ViewMatches",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "A full-page step of the find-contacts flow."
+    }
+  ],
+  "names": {
+    "SignupQueued": "SignupQueued",
+    "Deactivated": "Deactivated",
+    "YearInReview": "YearInReview",
+    "NoAccessScreen": "NoAccessScreen",
+    "DataUnavailableScreen": "DataUnavailableScreen",
+    "Login": "Login",
+    "Signup": "Signup",
+    "Onboarding": "Onboarding",
+    "LandingScreen": "LandingScreen",
+    "SplashScreen": "SplashScreen",
+    "JoinRequest": "JoinRequest",
+    "LoggedOut": "LoggedOut",
+    "GetContacts": "GetContacts",
+    "PhoneInput": "PhoneInput",
+    "VerifyNumber": "VerifyNumber",
+    "ViewMatches": "ViewMatches"
+  }
+}

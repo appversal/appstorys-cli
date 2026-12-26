@@ -1,0 +1,251 @@
+{
+  "misses": [
+    {
+      "id": "force-update",
+      "kind": "screen",
+      "file": "src/screen-components/force-update-screen/ForceUpdateScreen.tsx",
+      "symbol": "ForceUpdateScreen",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "planted": false,
+      "how": "sweep",
+      "find": "The sweep lists it as screen-elsewhere. RootStack returns it in place of the app when remote config asks for a newer version."
+    },
+    {
+      "id": "remove-button",
+      "kind": "event-direct",
+      "file": "src/modules/store-trip-patterns/SaveTripPatternButtonComponent.tsx",
+      "symbol": "click_trip_remove_button",
+      "accept": [
+        "edit"
+      ],
+      "planted": false,
+      "how": "sweep",
+      "find": "In the sweep's event-direct lead for Firebase. A call to the PostHog helper logEvent stands beside it, so with that helper added the tap is already sent.",
+      "events": [
+        "click_trip_remove_button"
+      ],
+      "aliases": [
+        "@react-native-firebase/analytics"
+      ],
+      "covered_by": "log-event"
+    },
+    {
+      "id": "save-button",
+      "kind": "event-direct",
+      "file": "src/modules/store-trip-patterns/SaveTripPatternButtonComponent.tsx",
+      "symbol": "click_trip_save_button",
+      "accept": [
+        "edit"
+      ],
+      "planted": false,
+      "how": "sweep",
+      "find": "As click_trip_remove_button.",
+      "events": [
+        "click_trip_save_button"
+      ],
+      "aliases": [
+        "@react-native-firebase/analytics"
+      ],
+      "covered_by": "log-event"
+    },
+    {
+      "id": "purchase-button",
+      "kind": "event-direct",
+      "file": "src/screen-components/travel-details-screens/TripDetailsScreenComponent.tsx",
+      "symbol": "click_trip_purchase_button",
+      "accept": [
+        "edit"
+      ],
+      "planted": false,
+      "how": "sweep",
+      "find": "In the same event-direct lead, with no other event beside it.",
+      "events": [
+        "click_trip_purchase_button"
+      ],
+      "aliases": [
+        "@react-native-firebase/analytics"
+      ]
+    },
+    {
+      "id": "log-event",
+      "kind": "event",
+      "file": "src/modules/analytics/AnalyticsContext.tsx",
+      "symbol": "logEvent",
+      "accept": [
+        "edit"
+      ],
+      "planted": false,
+      "how": "sweep",
+      "find": "The sweep lists it as event-helper: most PostHog events of the app pass through it. Three are sent straight to PostHog; they are under also_real.",
+      "aliases": [
+        "useAnalyticsContext"
+      ]
+    },
+    {
+      "id": "travel-diary",
+      "kind": "screen",
+      "file": "src/modules/travel-diary/TravelDiaryInvitation.tsx",
+      "symbol": "TravelDiaryInvitation",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "planted": true,
+      "how": "search",
+      "find": "Search for <Modal. RootStack shows this one beside the navigator until it is answered; it has flex: 1 and an opaque background."
+    },
+    {
+      "id": "outbox",
+      "kind": "event",
+      "file": "src/modules/diagnostics/outbox.ts",
+      "symbol": "enqueue",
+      "accept": [
+        "edit"
+      ],
+      "planted": true,
+      "how": "search",
+      "find": "Search for client.post. enqueue puts named actions in a queue that is posted as statistics; FavoritesContext calls it. One AppStorys.trackEvent in enqueue gets them all.",
+      "files": [
+        "src/modules/favorites/FavoritesContext.tsx"
+      ],
+      "events": [
+        "favorite_departure_added",
+        "favorite_departure_removed"
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "file": "src/components/split-screen/SplitScreen.tsx",
+      "symbol": "SplitScreen",
+      "how": "sweep",
+      "why": "Wraps the whole app to keep it in a column on a tablet: it is there on every page."
+    },
+    {
+      "file": "src/utils/scroll-position.ts",
+      "symbol": "trackPosition",
+      "how": "search",
+      "why": "Keeps a page's scroll offset in memory; nothing is sent."
+    }
+  ],
+  "also_real": [
+    {
+      "id": "ScreenshotTaken",
+      "kind": "event-direct",
+      "file": "src/modules/analytics/AnalyticsContext.tsx",
+      "symbol": "ScreenshotTaken",
+      "events": [
+        "ScreenshotTaken"
+      ],
+      "accept": [
+        "edit"
+      ],
+      "why": "Sent straight to PostHog, past logEvent."
+    },
+    {
+      "id": "TripDetailsScreenshotTaken",
+      "kind": "event-direct",
+      "file": "src/screen-components/travel-details-screens/TripDetailsScreenComponent.tsx",
+      "symbol": "TripDetailsScreenshotTaken",
+      "events": [
+        "TripDetailsScreenshotTaken"
+      ],
+      "accept": [
+        "edit"
+      ],
+      "why": "As ScreenshotTaken."
+    },
+    {
+      "id": "Payment agreement: Returned from Vipps",
+      "kind": "event-direct",
+      "file": "src/modules/ticketing/payment-agreement-vipps-return.ts",
+      "symbol": "Payment agreement: Returned from Vipps",
+      "events": [
+        "Payment agreement: Returned from Vipps"
+      ],
+      "accept": [
+        "edit"
+      ],
+      "why": "As ScreenshotTaken."
+    },
+    {
+      "id": "BonusOnboarding_JoinScreen",
+      "kind": "screen",
+      "file": "src/modules/bonus/onboarding/BonusOnboarding_JoinScreen.tsx",
+      "symbol": "BonusOnboarding_JoinScreen",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "A step of an onboarding flow, registered from a list the CLI doesn't follow."
+    },
+    {
+      "id": "ExtendedOnboarding_AlsoGoodToKnowScreen",
+      "kind": "screen",
+      "file": "src/modules/onboarding/extended-onboarding/ExtendedOnboarding_AlsoGoodToKnowScreen.tsx",
+      "symbol": "ExtendedOnboarding_AlsoGoodToKnowScreen",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "A step of an onboarding flow, registered from a list the CLI doesn't follow."
+    },
+    {
+      "id": "ExtendedOnboarding_GoodToKnowScreen",
+      "kind": "screen",
+      "file": "src/modules/onboarding/extended-onboarding/ExtendedOnboarding_GoodToKnowScreen.tsx",
+      "symbol": "ExtendedOnboarding_GoodToKnowScreen",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "A step of an onboarding flow, registered from a list the CLI doesn't follow."
+    },
+    {
+      "id": "SmartParkAndRideOnboarding_AutomaticRegistrationScreen",
+      "kind": "screen",
+      "file": "src/modules/smart-park-and-ride/onboarding/SmartParkAndRideOnboarding_AutomaticRegistrationScreen.tsx",
+      "symbol": "SmartParkAndRideOnboarding_AutomaticRegistrationScreen",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "A step of an onboarding flow, registered from a list the CLI doesn't follow."
+    },
+    {
+      "id": "SmartParkAndRideOnboarding_ContactInfoScreen",
+      "kind": "screen",
+      "file": "src/modules/smart-park-and-ride/onboarding/SmartParkAndRideOnboarding_ContactInfoScreen.tsx",
+      "symbol": "SmartParkAndRideOnboarding_ContactInfoScreen",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "A step of an onboarding flow, registered from a list the CLI doesn't follow."
+    },
+    {
+      "id": "SmartParkAndRideOnboarding_InformationScreen",
+      "kind": "screen",
+      "file": "src/modules/smart-park-and-ride/onboarding/SmartParkAndRideOnboarding_InformationScreen.tsx",
+      "symbol": "SmartParkAndRideOnboarding_InformationScreen",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "A step of an onboarding flow, registered from a list the CLI doesn't follow."
+    }
+  ],
+  "names": {
+    "ForceUpdateScreen": "ForceUpdate",
+    "TravelDiaryInvitation": "TravelDiaryInvitation",
+    "BonusOnboarding_JoinScreen": "BonusOnboarding_JoinScreen",
+    "ExtendedOnboarding_AlsoGoodToKnowScreen": "ExtendedOnboarding_AlsoGoodToKnowScreen",
+    "ExtendedOnboarding_GoodToKnowScreen": "ExtendedOnboarding_GoodToKnowScreen",
+    "SmartParkAndRideOnboarding_AutomaticRegistrationScreen": "SmartParkAndRideOnboarding_AutomaticRegistrationScreen",
+    "SmartParkAndRideOnboarding_ContactInfoScreen": "SmartParkAndRideOnboarding_ContactInfoScreen",
+    "SmartParkAndRideOnboarding_InformationScreen": "SmartParkAndRideOnboarding_InformationScreen"
+  }
+}

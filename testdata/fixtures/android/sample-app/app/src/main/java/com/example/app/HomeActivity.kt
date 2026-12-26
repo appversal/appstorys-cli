@@ -1,5 +1,7 @@
 package com.example.app
 
+import com.appversal.appstorys.AppStorys
+
 class HomeActivity {
     fun onResume() {
         AppStorys.getInstance().getScreenCampaigns("Home Screen", listOf("widget_one"))

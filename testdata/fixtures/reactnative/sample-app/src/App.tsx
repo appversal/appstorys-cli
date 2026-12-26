@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import AppStorys from '@appstorys/appstorys-react-native';
+import { AppStorys } from '@appstorys/appstorys-react-native';
 import HomeScreen from './HomeScreen';
 
 function App() {

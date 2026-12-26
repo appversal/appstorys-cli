@@ -44,7 +44,7 @@ func globOneLevelDown(root, pattern string) ([]string, error) {
 			if err != nil {
 				return nil, err
 			}
-			matches = append(matches, rel)
+			matches = append(matches, filepath.ToSlash(rel))
 		}
 	}
 	return matches, nil

@@ -21,7 +21,7 @@ func parse(t *testing.T, src string) *sitter.Tree {
 }
 
 const fixtureSrc = `
-import AppStorys from '@appstorys/appstorys-react-native';
+import { AppStorys } from '@appstorys/appstorys-react-native';
 
 function App() {
   useEffect(() => {

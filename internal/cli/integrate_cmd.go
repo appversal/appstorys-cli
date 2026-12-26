@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -20,7 +21,7 @@ func newIntegrateCmd() *cobra.Command {
 		suggestionID  string
 		showDiff      bool
 		apply         bool
-		build         bool
+		after         check
 		format        string
 	)
 
@@ -36,133 +37,231 @@ func newIntegrateCmd() *cobra.Command {
 				return err
 			}
 
-			var suggestions []suggest.Suggestion
-			ios := false
-			for _, info := range supported {
-				if info.Platform == project.IOS {
-					ios = true
-				}
-				sites, err := scanPlatform(app, info)
-				if err != nil {
-					return err
-				}
-				s, err := integratePlatform(app, info, sites)
-				if err != nil {
-					return err
-				}
-				suggestions = append(suggestions, s...)
+			ios := slices.ContainsFunc(supported, func(i project.ProjectInfo) bool { return i.Platform == project.IOS })
+			if err := after.usable("integrate", apply, ios); err != nil {
+				return err
 			}
 
+			suggestions, steps, err := planIntegrate(app, supported, only != "screen" && suggestionID == "")
+			if err != nil {
+				return err
+			}
+			printSteps := func() {
+				for _, step := range steps {
+					fmt.Fprintln(app.Out, "Still needed manually —", step)
+				}
+			}
+
+			all := suggestions
+			fromConfig := !cmd.Flags().Changed("min-confidence") && suggestionID == "" && app.Config.Integrate.MinConfidence != 0
+			if fromConfig {
+				minConfidence = app.Config.Integrate.MinConfidence
+			}
 			suggestions, err = filterSuggestions(suggestions, only, minConfidence, suggestionID)
 			if err != nil {
 				return &CLIError{Code: ExitUsageOrConfig, Err: err}
 			}
+			steps = append(steps, androidImportSteps(suggestions)...)
 
 			// JSON consumers always get JSON, including for "nothing to do";
 			// the human sentence is only for the other formats.
 			if format == "json" {
 				return output.WriteJSON(app.Out, suggestions)
 			}
+			if fromConfig {
+				if unfiltered, _ := filterSuggestions(all, only, 0, ""); len(unfiltered) > len(suggestions) {
+					fmt.Fprintf(app.Out, "%d change(s) are below integrate.min_confidence (%v) in .appstorys-cli.yaml and left out; --min-confidence 0 shows them.\n\n", len(unfiltered)-len(suggestions), minConfidence)
+				}
+			}
 			if len(suggestions) == 0 {
-				fmt.Fprintln(app.Out, "No integration gaps found (or none matched the given filters).")
-				return nil
+				if len(steps) > 0 {
+					fmt.Fprintln(app.Out, "Integrate has no edit to make here (or none matched the given filters).")
+				} else {
+					fmt.Fprintln(app.Out, "No integration gaps found (or none matched the given filters).")
+				}
+				printSteps()
+				return after.withoutChanges(app, apply, ios)
 			}
 
 			switch {
 			case apply:
-				clean, err := patch.GitClean(app.Root)
-				if err != nil {
-					return &CLIError{Code: ExitRefused, Err: fmt.Errorf("checking git status: %w", err)}
-				}
-				if !clean {
-					return &CLIError{Code: ExitRefused, Err: fmt.Errorf("git working tree is not clean; commit or stash before --apply")}
+				if err := checkCleanTree(app); err != nil {
+					return err
 				}
 				if err := applySuggestions(app.Root, suggestions); err != nil {
 					return err
 				}
 				fmt.Fprintf(app.Out, "Applied %d change(s). Screen names are campaign-targeting keys: confirm each one matches what the dashboard expects.\n", len(suggestions))
 				if ios {
-					return finishApply(app, "integrate", suggestions, nil, "", build)
+					return finishApply(app, "integrate", suggestions, steps, "", after)
 				}
+				printSteps()
 				return nil
 			case showDiff:
-				seenID := map[string]bool{}
-				for _, s := range suggestions {
-					if seenID[s.ID] {
-						continue
-					}
-					seenID[s.ID] = true
-					fmt.Fprintf(app.Out, "# [%s] %s\n", s.ID, s.Reason)
-					original, exists := readTarget(app.Root, s.File)
-					// Suggestions sharing an ID are halves of one edit (a
-					// wrap's open and close): shown together, since each
-					// alone is a line that does not parse.
-					var edits []patch.Edit
-					for _, o := range suggestions {
-						if o.ID != s.ID {
-							continue
-						}
-						if o.File != s.File || !exists {
-							fmt.Fprint(app.Out, patch.Render(toEdit(o, !exists), original))
-							fmt.Fprintln(app.Out)
-							continue
-						}
-						edits = append(edits, toEdit(o, false))
-					}
-					if len(edits) > 0 {
-						fmt.Fprint(app.Out, patch.RenderMany(s.File, edits, original))
-						fmt.Fprintln(app.Out)
-					}
-				}
+				writeIntegrateDiff(app, suggestions)
 				fmt.Fprintln(app.Out, "Nothing was written. Run `appstorys-cli integrate --apply` to write these (needs a git repo with a clean tree).")
+				printSteps()
 				return nil
 			default:
-				return writeSuggestionReport(app, suggestions)
+				if err := writeSuggestionReport(app, suggestions); err != nil {
+					return err
+				}
+				printSteps()
+				return nil
 			}
 		},
 	}
 
 	cmd.Flags().StringVar(&only, "only", "", "restrict to overlay|screen")
-	cmd.Flags().Float64Var(&minConfidence, "min-confidence", 0, "drop suggestions below this confidence (0..1)")
+	cmd.Flags().Float64Var(&minConfidence, "min-confidence", 0, "drop suggestions below this confidence, 0 to 1 (default: integrate.min_confidence in .appstorys-cli.yaml)")
 	cmd.Flags().StringVar(&suggestionID, "suggestion", "", "act on exactly one suggestion by ID")
 	cmd.Flags().BoolVar(&showDiff, "diff", false, "show a unified diff for each suggestion")
 	cmd.Flags().BoolVar(&apply, "apply", false, "write the changes (requires a clean git tree)")
-	cmd.Flags().BoolVar(&build, "build", false, "with --apply on iOS: compile the app for the iOS Simulator afterwards and report the result (needs macOS with Xcode; xcodebuild may download the project's Swift packages)")
+	after.flags(cmd)
 	cmd.Flags().StringVar(&format, "format", "table", "output format: table|json")
 
 	cmd.AddCommand(newIntegratePlacementCmd())
 	return cmd
 }
 
-// withWrapperSetup adds, to a selection holding a Flutter route wrap, what the
-// wrap needs to compile: creating AppStorysScreen and importing it into the
-// wrapped route's file, when those are still pending.
-func withWrapperSetup(all, selected []suggest.Suggestion) []suggest.Suggestion {
-	files := map[string]bool{}
-	for _, s := range selected {
-		if strings.HasPrefix(s.Anchor, wrapAnchorPrefix) {
-			files[s.File] = true
+// planIntegrate plans integrate for every platform the project has, and what is
+// left to the developer; overlay asks for the overlay host's step. It's shared by
+// `integrate` and `setup`.
+func planIntegrate(app *App, supported []project.ProjectInfo, overlay bool) ([]suggest.Suggestion, []string, error) {
+	var suggestions []suggest.Suggestion
+	var steps []string // what is left to the developer
+	for _, info := range supported {
+		sites, err := scanPlatform(app, info)
+		if err != nil {
+			return nil, nil, err
+		}
+		s, err := integratePlatform(app, info, sites)
+		if err != nil {
+			return nil, nil, err
+		}
+		suggestions = append(suggestions, s...)
+		if info.Platform == project.IOS && overlay {
+			step, err := iosOverlayStep(app, sites)
+			if err != nil {
+				return nil, nil, err
+			}
+			if step != "" {
+				steps = append(steps, "iOS: "+step+".")
+			}
 		}
 	}
-	if len(files) == 0 {
-		return selected
+	return suggestions, steps, nil
+}
+
+// androidImportSteps are the imports suggestions need that the CLI can't write.
+func androidImportSteps(suggestions []suggest.Suggestion) []string {
+	var steps []string
+	for _, s := range suggestions {
+		for _, r := range s.Requires {
+			if strings.HasSuffix(s.File, ".kt") && strings.HasPrefix(r, androidImportStepPrefix) {
+				steps = append(steps, "Android: "+r+".")
+			}
+		}
 	}
-	picked := map[string]bool{}
-	for _, s := range selected {
-		picked[s.ID] = true
-	}
-	out := selected
-	for _, s := range all {
-		if picked[s.ID] {
+	return steps
+}
+
+func writeIntegrateDiff(app *App, suggestions []suggest.Suggestion) {
+	seenID := map[string]bool{}
+	for _, s := range suggestions {
+		if seenID[s.ID] {
 			continue
 		}
-		wrapperFile := s.Anchor == flutterWrapperAnchor
-		wrapperImport := files[s.File] && strings.HasPrefix(s.Anchor, "import-") && strings.HasSuffix(s.Anchor, "/"+strings.TrimPrefix(flutterWrapperFile, "lib/"))
-		if wrapperFile || wrapperImport {
+		seenID[s.ID] = true
+		fmt.Fprintf(app.Out, "# [%s] %s\n", s.ID, s.Reason)
+		original, exists := readTarget(app.Root, s.File)
+		// Suggestions sharing an ID are halves of one edit (a
+		// wrap's open and close): shown together, since each
+		// alone is a line that does not parse.
+		var edits []patch.Edit
+		for _, o := range suggestions {
+			if o.ID != s.ID {
+				continue
+			}
+			if o.File != s.File || !exists {
+				fmt.Fprint(app.Out, renderDiff(app, o.File, []patch.Edit{toEdit(o, !exists)}, original))
+				fmt.Fprintln(app.Out)
+				continue
+			}
+			edits = append(edits, toEdit(o, false))
+		}
+		if len(edits) > 0 {
+			fmt.Fprint(app.Out, renderDiff(app, s.File, edits, original))
+			fmt.Fprintln(app.Out)
+		}
+	}
+}
+
+// isSetup reports whether a suggestion only makes others compile: an import, or
+// the file that holds Flutter's AppStorysScreen.
+func isSetup(s suggest.Suggestion) bool {
+	return strings.HasPrefix(s.Anchor, "import-") || s.Anchor == flutterWrapperAnchor
+}
+
+// needsSetup reports whether s, a change to the code, needs setup to compile.
+func needsSetup(s, setup suggest.Suggestion) bool {
+	wrap := strings.HasPrefix(s.Anchor, wrapAnchorPrefix)
+	switch {
+	case setup.Anchor == flutterWrapperAnchor:
+		return wrap
+	case s.File != setup.File:
+		return false
+	case strings.HasSuffix(setup.Anchor, "/"+strings.TrimPrefix(flutterWrapperFile, "lib/")):
+		return wrap
+	case strings.HasSuffix(s.File, ".kt"):
+		return strings.Contains(s.Snippet, setup.Anchor[strings.LastIndexByte(setup.Anchor, '.')+1:])
+	case strings.HasSuffix(s.File, ".dart"):
+		return strings.Contains(s.Snippet, "AppStorys.")
+	}
+	return true
+}
+
+// withSetup is the part of all that keep picks, with the setup it needs: an
+// import is added with the calls that need it and dropped with them, whatever
+// keep says of the import itself. One that nothing in all needs is keep's call.
+func withSetup(all []suggest.Suggestion, keep func(suggest.Suggestion) bool) []suggest.Suggestion {
+	out := all[:0:0]
+	for _, s := range all {
+		picked := keep(s)
+		if isSetup(s) {
+			needed := false
+			for _, o := range all {
+				if !isSetup(o) && needsSetup(o, s) {
+					if !needed {
+						needed, picked = true, false
+					}
+					picked = picked || keep(o)
+				}
+			}
+		}
+		if picked {
 			out = append(out, s)
 		}
 	}
 	return out
+}
+
+// integratePlatform plans integrate's suggestions for one detected
+// platform over its already-scanned call sites. It's shared by
+// `integrate` and `status`.
+func integratePlatform(app *App, info project.ProjectInfo, sites []extract.CallSite) ([]suggest.Suggestion, error) {
+	plan := map[project.Platform]func(*App, []extract.CallSite) ([]suggest.Suggestion, error){
+		project.Android: planIntegrateAndroid, project.ReactNative: planIntegrateReactNative,
+		project.Flutter: planIntegrateFlutter, project.IOS: planIntegrateSwift,
+	}[info.Platform]
+	if plan == nil {
+		return nil, &CLIError{Code: ExitProjectUnsupported, Err: fmt.Errorf("integrate doesn't support %s", info.Platform)}
+	}
+	all, err := plan(app, sites)
+	if err != nil {
+		return nil, err
+	}
+	return withSetup(all, func(s suggest.Suggestion) bool { return selected(app, s.File) }), nil
 }
 
 // filterSuggestions applies --only/--min-confidence/--suggestion.
@@ -170,39 +269,22 @@ func withWrapperSetup(all, selected []suggest.Suggestion) []suggest.Suggestion {
 // first: a paired edit (e.g. integrate's <AppStorys.Screen> open/close
 // tags) shares one ID on purpose, since applying just one half would
 // leave broken JSX.
-// integratePlatform plans integrate's suggestions for one detected
-// platform over its already-scanned call sites. It's shared by
-// `integrate` and `status`.
-func integratePlatform(app *App, info project.ProjectInfo, sites []extract.CallSite) ([]suggest.Suggestion, error) {
-	switch info.Platform {
-	case project.Android:
-		return planIntegrateAndroid(app, sites)
-	case project.ReactNative:
-		return planIntegrateReactNative(app, sites)
-	case project.Flutter:
-		return planIntegrateFlutter(app, sites)
-	case project.IOS:
-		return planIntegrateSwift(app, sites)
-	default:
-		return nil, &CLIError{Code: ExitProjectUnsupported, Err: fmt.Errorf(
-			"integrate doesn't support %s yet (only android, react-native and flutter are implemented so far)", info.Platform)}
-	}
-}
-
 func filterSuggestions(suggestions []suggest.Suggestion, only string, minConfidence float64, id string) ([]suggest.Suggestion, error) {
 	if id != "" {
-		var matched []suggest.Suggestion
-		for _, s := range suggestions {
-			if s.ID == id {
-				matched = append(matched, s)
-			}
-		}
-		if len(matched) == 0 {
+		byID := func(s suggest.Suggestion) bool { return s.ID == id }
+		i := slices.IndexFunc(suggestions, byID)
+		if i < 0 {
 			return nil, fmt.Errorf("no suggestion with ID %q (it may be stale; re-run without --suggestion to list current ones)", id)
 		}
-		return withWrapperSetup(suggestions, matched), nil
+		if isSetup(suggestions[i]) {
+			return suggestions[i : i+1 : i+1], nil // asked for on its own
+		}
+		return withSetup(suggestions, byID), nil
 	}
 
+	if minConfidence < 0 || minConfidence > 1 {
+		return nil, fmt.Errorf("the minimum confidence is a number from 0 to 1, got %v", minConfidence)
+	}
 	var kind string
 	switch only {
 	case "":
@@ -214,18 +296,9 @@ func filterSuggestions(suggestions []suggest.Suggestion, only string, minConfide
 	default:
 		return nil, fmt.Errorf("--only must be overlay or screen, got %q", only)
 	}
-
-	out := suggestions[:0:0]
-	for _, s := range suggestions {
-		if kind != "" && s.Kind != kind {
-			continue
-		}
-		if s.Confidence < minConfidence {
-			continue
-		}
-		out = append(out, s)
-	}
-	return out, nil
+	return withSetup(suggestions, func(s suggest.Suggestion) bool {
+		return (kind == "" || s.Kind == kind) && s.Confidence >= minConfidence
+	}), nil
 }
 
 var suggestionHeaders = []string{"id", "kind", "file", "confidence", "reason"}

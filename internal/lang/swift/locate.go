@@ -326,6 +326,10 @@ func LocateViewBodyEnd(tree *sitter.Tree, src []byte, typeName string) (int, boo
 	if body == nil {
 		return 0, false
 	}
+	return viewBodyEnd(body, src)
+}
+
+func viewBodyEnd(body *sitter.Node, src []byte) (int, bool) {
 	stmts := findChildKind(body, "statements")
 	if stmts == nil {
 		return 0, false

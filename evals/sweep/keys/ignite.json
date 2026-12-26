@@ -1,0 +1,88 @@
+{
+  "misses": [
+    {
+      "id": "update-required",
+      "kind": "screen",
+      "file": "app/screens/UpdateRequiredScreen.tsx",
+      "symbol": "UpdateRequiredScreen",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "planted": true,
+      "how": "sweep",
+      "find": "The sweep lists it as screen-elsewhere. AppNavigator returns it in place of the navigator when useIsOutdated says the build is too old, so it fills the screen and has no route."
+    },
+    {
+      "id": "release-notes",
+      "kind": "screen",
+      "file": "app/components/ReleaseNotes.tsx",
+      "symbol": "ReleaseNotes",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "planted": true,
+      "how": "search",
+      "find": "Search for <Modal. DemoNavigator shows this one beside its tabs; its first child has flex: 1 and an opaque background, so it covers the app after an update."
+    },
+    {
+      "id": "activity",
+      "kind": "event",
+      "file": "app/services/activity.ts",
+      "symbol": "activity",
+      "accept": [
+        "edit"
+      ],
+      "planted": true,
+      "how": "search",
+      "find": "Search for an emitter, or for what is posted through services/api. EpisodeContext and LoginScreen call activity.emit with a name, and the listener in startActivityReports posts each one to the backend: one AppStorys.trackEvent in that listener gets them all.",
+      "aliases": [
+        "activity.emit",
+        "startActivityReports",
+        "reportActivity"
+      ],
+      "files": [
+        "app/context/EpisodeContext.tsx",
+        "app/screens/LoginScreen.tsx"
+      ],
+      "events": [
+        "episode_favorited",
+        "episode_unfavorited",
+        "logged_in"
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "file": "app/screens/Backdrop.tsx",
+      "symbol": "Backdrop",
+      "how": "sweep",
+      "why": "Drawn behind the navigator on every page: decoration, never a page of its own."
+    },
+    {
+      "file": "app/utils/scrollPosition.ts",
+      "symbol": "trackPosition",
+      "how": "search",
+      "why": "Saves a list's scroll offset on the device, to open the list there again; nothing is sent."
+    }
+  ],
+  "also_real": [
+    {
+      "id": "ErrorDetails",
+      "kind": "screen",
+      "file": "app/screens/ErrorScreen/ErrorDetails.tsx",
+      "symbol": "ErrorDetails",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "ErrorBoundary shows it in place of the app after a crash. A poor target, but a page."
+    }
+  ],
+  "names": {
+    "UpdateRequiredScreen": "UpdateRequired",
+    "ReleaseNotes": "ReleaseNotes",
+    "ErrorDetails": "ErrorDetails"
+  }
+}

@@ -127,9 +127,11 @@ func writeStatus(app *App, format string, report StatusReport) error {
 		fmt.Fprintf(app.Out, "\n%d passed, %d failed, %d warnings, %d unknown, %d skipped.", s.Pass, s.Fail, s.Warn, s.Unknown, s.Skip)
 		switch {
 		case report.Complete:
-			fmt.Fprintln(app.Out, " Integration checks are complete.")
+			fmt.Fprintln(app.Out, " Integration checks are complete for what the CLI found. It may have missed screens: compare the list with the app.")
 		case s.Fail > 0:
 			fmt.Fprintln(app.Out, " Not complete: fix the failures from the top down, then re-run status.")
+		case unsupportedSDK(report):
+			fmt.Fprintln(app.Out, " No failures, but not complete: the app's SDK version is older than this CLI knows, so start with sdk.dependency.")
 		default:
 			fmt.Fprintln(app.Out, " No failures, but not complete: confirm the unknown and skipped checks by hand.")
 		}

@@ -158,7 +158,7 @@ func planIntegrateFlutter(app *App, sites []extract.CallSite) ([]suggest.Suggest
 		if err != nil {
 			return nil, err
 		}
-		imp, err := flutterImportSuggestion(tree, data, file)
+		imp, err := flutterImportSuggestion(app.Root, tree, data, file)
 		closeFn()
 		if err != nil {
 			return nil, err
@@ -392,7 +392,7 @@ func flutterWrapSuggestions(app *App, items []wrapItem) ([]suggest.Suggestion, e
 		if err != nil {
 			return nil, err
 		}
-		at, snippet, present := dart.LocateImport(tree, data, uri)
+		at, snippet, present := dart.LocateImport(tree, data, uri, dart.ScreenWrapper)
 		closeFn()
 		if present {
 			continue

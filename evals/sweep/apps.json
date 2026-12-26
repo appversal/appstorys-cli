@@ -1,0 +1,32 @@
+[
+  {
+    "name": "ignite",
+    "source": "ignite",
+    "commit": "9433d3e7d532b8b2902f5108ae9e42d0255c1338",
+    "root": "boilerplate"
+  },
+  {
+    "name": "zulip",
+    "source": "zulip",
+    "commit": "d7cf6da79b4b9467e240b42f24330e97390a8aff",
+    "root": "."
+  },
+  {
+    "name": "mittatb",
+    "source": "mittatb",
+    "commit": "a3a7fc064ef43b9a691748532da0b6260d564ed4",
+    "root": "."
+  },
+  {
+    "name": "rocketchat",
+    "source": "rocketchat",
+    "commit": "1d3e563c03bb2b0d1483b87281130e40c4eb467a",
+    "root": "."
+  },
+  {
+    "name": "bluesky",
+    "source": "bluesky",
+    "commit": "3556c0549f548e3ce8b90d3c23cde2f72bcdc8ac",
+    "root": "."
+  }
+]

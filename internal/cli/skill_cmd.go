@@ -114,7 +114,7 @@ func skillOptions() (skill.Options, error) {
 		Outputs: []skill.Output{
 			{
 				Command:     "status --format json",
-				Description: "The integration checklist: dependency, init, screen and lint checks in the order to fix them. Exit code 1 when any check's `Status` is `fail`. `Complete` is true only when nothing fails, is unknown or is skipped.",
+				Description: "The integration checklist: dependency, init, screen and lint checks in the order to fix them. Exit code 1 when any check's `Status` is `fail`. `Complete` is true only when nothing fails, is unknown or is skipped, and the app's SDK isn't known to be older than this CLI supports (not checked on Android).",
 				Payload:     StatusReport{},
 			},
 			{
@@ -134,7 +134,7 @@ func skillOptions() (skill.Options, error) {
 			},
 			{
 				Command:     "doctor --format json",
-				Description: "One row per check: the init check first, then one per discovered screen. Exit code 1 when any row's `Status` starts with `fail:`.",
+				Description: "One row per check: the init check first, then one per discovered screen; with `--run` (iOS) a `run` row says whether AppStorys started. Exit code 1 when any row's `Status` starts with `fail:` or `warn: run:`.",
 				Payload:     []DoctorResult{},
 			},
 			{
@@ -152,9 +152,14 @@ func skillOptions() (skill.Options, error) {
 				Description: "With `--only events`, `--only screens` or `--only positions`, just that list.",
 				Payload:     []catalog.Item{},
 			},
+			{
+				Command:     "sweep --format json",
+				Description: "Places the integration may have missed, each a question to settle by reading the code. React Native only: other platforms are named in `NotChecked`. Exit code 0 with or without leads. `--kind <kind>` lists one kind and `--all` adds the dismissed leads; neither changes the counts.",
+				Payload:     SweepReport{},
+			},
 		},
 		FieldNotes: map[string]string{
-			"CallSite.Kind":            "`init`, `screen`, `event`, `overlay-host`, `placement` or `tag`",
+			"CallSite.Kind":            "`init`, `screen`, `event`, `overlay-host`, `placement`, `tag`, `widget-key` (Flutter's `ValueKey<String>`, only with `--kind widget-key`), or `misuse` (a call of a method the platform's SDK doesn't have)",
 			"CallSite.Name":            "The literal name; empty when `Dynamic` is true or the call has no name (init, overlay-host, placement)",
 			"CallSite.Dynamic":         "True when the name is not a plain literal, so it cannot be registered",
 			"CallSite.Properties":      "Event property names mapped to an inferred type: `string`, `number`, `bool` or `dynamic`. Values are never included",
@@ -166,18 +171,22 @@ func skillOptions() (skill.Options, error) {
 			"CallSite.Via":             "The SDK symbol that matched, as in the platform reference's symbol table",
 			"CallSite.Position":        "Widget position(s), comma-joined when a screen call lists several",
 			"CallSite.Platform":        "`android`, `flutter`, `react-native` or `ios`",
+			"CallSite.Unread":          "Why an event's name isn't known although the source has it: its helper's calls, or the package it is in, can't be read",
+			"CallSite.Fix":             "What to do about `Unread`, such as the `wrappers` setting to add",
+			"CallSite.Partial":         "True when the same call also has sites with a name; this one stands for the names only known at runtime",
+			"CallSite.PropsMisplaced":  "True when the properties are passed where the SDK takes the campaign ID",
 
 			"StatusReport.CLIVersion": "The CLI version that produced the report",
 			"StatusReport.Platforms":  "Platforms checked",
-			"StatusReport.Complete":   "True only when no check is `fail`, `unknown` or `skip`",
+			"StatusReport.Complete":   "True only when no check is `fail`, `unknown` or `skip`, and `sdk.dependency` isn't at a version known to be older than this CLI supports (not checked on Android). It covers what the CLI found, so screens it missed don't count",
 			"StatusReport.Summary":    "Check counts by status",
 			"StatusReport.Checks":     "The checklist, in the order to work through it",
 
-			"StatusCheck.ID":       "Stable across runs: `sdk.dependency`, `init.present`, `init.single`, `init.location`, `screens.discovered`, `screen.tracked:<screen>`, `screen.overlay:<screen>`, `lint` or `lint.<rule>[:<name>]`; from `verify` also `runtime.screen.captured:<name>` and `runtime.screen.unexpected:<name>`. A repeated ID gets `#2`, `#3`",
+			"StatusCheck.ID":       "Stable across runs: `sdk.dependency`, `sdk.requirements` (React Native), `sdk.other` (only when the app imports another AppStorys package), `sdk.import` (once the app calls the SDK), `init.present`, `init.single`, `init.location`, `init.arguments` (once there is an init call), `init.key` (once init reads a key, or the app and account ids of an older SDK: `unknown` until the developer confirms it), `screens.discovered`, `screen.tracked:<screen>`, `screen.overlay:<screen>`, `events.unread` (not on Flutter), `lint` or `lint.<rule>[:<name>]`; from `verify` also `runtime.screen.captured:<name>` and `runtime.screen.unexpected:<name>`. A repeated ID gets `#2`, `#3`",
 			"StatusCheck.Platform": "`android`, `flutter`, `react-native` or `ios`",
 			"StatusCheck.Status":   "`pass`, `fail`, `warn`, `unknown` (the CLI couldn't tell; never treat as a pass) or `skip` (needs an earlier check to pass first)",
 			"StatusCheck.Title":    "What the check verifies",
-			"StatusCheck.Reason":   "Why it isn't `pass`; for `screens.discovered`, how many screens were found, from what, and how many files were skipped because they belong to another Xcode target",
+			"StatusCheck.Reason":   "Why it isn't `pass`; for a passing `sdk.import`, the files it couldn't check; for `screens.discovered`, how many screens were found, from what, and how many files were skipped, because they belong to another Xcode target or the config leaves them out",
 			"StatusCheck.File":     "Relative path of the evidence, or empty",
 			"StatusCheck.Line":     "1-based; 0 when no line applies",
 			"StatusCheck.Next":     "A command that previews the fix (it writes nothing); empty when there is none",
@@ -189,13 +198,14 @@ func skillOptions() (skill.Options, error) {
 			"Finding.Site":     "The call site the finding is about; an empty object for a whole-project finding such as `init-missing`",
 			"Finding.Fix":      "Always null in this version",
 
-			"DoctorResult.Check":     "`init` or `screen`",
+			"DoctorResult.Check":     "`init`, `screen`, and on iOS `overlay-host`, `package-screens` and, with `--run`, `run`; for problems only, `init-arguments`, `sdk-import` and `sdk-dependency` (iOS)",
 			"DoctorResult.Screen":    "The screen (widget, Activity or route) being checked; `-` for the init check",
 			"DoctorResult.File":      "Relative path, or `-` when no file applies",
 			"DoctorResult.Line":      "1-based; 0 when no line applies",
 			"DoctorResult.TrackedAs": "The literal screen name, `<dynamic>`, or `-` when untracked",
 			"DoctorResult.Overlay":   "`root` when an overlay host was found, `missing` when not, `-` for the init check",
-			"DoctorResult.Status":    "`pass`, `fail: <reason>` or `warn: heuristic: <reason>`",
+			"DoctorResult.Status":    "`pass`, `fail: <reason>`, `warn: heuristic: <reason>` or `info: <reason>`",
+			"DoctorResult.ScreenBy":  "iOS: what made this type a screen, for example `its body sets .navigationTitle (line 12)`",
 
 			"Suggestion.ID":         "Stable across runs on unchanged code",
 			"Suggestion.Kind":       "`init`, `overlay-host`, `screen` or `placement`",
@@ -213,6 +223,43 @@ func skillOptions() (skill.Options, error) {
 			"Catalog.Positions": "Distinct widget positions, not linked to a screen in this version",
 			"Catalog.Dynamic":   "Event and screen call sites whose name is not a literal",
 
+			"SweepReport.CLIVersion": "The CLI version that produced the report",
+			"SweepReport.Open":       "How many leads nobody has settled yet, a group counting as one. 0 says nothing about a platform in `NotChecked`",
+			"SweepReport.Dismissed":  "How many leads are dismissed, a group counting as one. `sweep dismiss` saves the decision in `.appstorys-cli.yaml` and says to commit it; that is for the developer to do",
+			"SweepReport.NotLoaded":  "Files with components like screens that were left out, because nothing the app loads imports them",
+			"SweepReport.NotChecked": "The app's platforms that the sweep doesn't cover: nothing was looked at there",
+			"SweepReport.Leads":      "The open leads, by kind, then file and line; with `--all` the dismissed ones too",
+			"SweepReport.Unmatched":  "Saved dismissals that no lead has any more, because the code was settled, moved or removed. `config check` fails on them; `appstorys-cli sweep restore <id>` removes one",
+
+			"Lead.ID":        "What `sweep dismiss` and `sweep restore` take. It depends on the kind, file and symbol, not the line: moving the file or renaming the symbol gives a new ID. An `event-direct` lead's file is the first that has such a call, so an edit elsewhere can change its ID: take it from a fresh sweep",
+			"Lead.Kind":      "`screen-elsewhere` (like a screen, not in the CLI's list, and shown by something that isn't a listed screen), `screen-unregistered` (the same, but never shown as an element), `registration-unread` (a navigator or route table the CLI couldn't read), `tracker` (the app's own component that passes a prop on as the screen name), `event-helper` (a function that sends events, but not to AppStorys, or not all of them), `event-direct` (calls straight to another analytics library; one lead per library) or `helper-unread` (an AppStorys event helper whose callers can't be tied to it)",
+			"Lead.Platform":  "`react-native`",
+			"Lead.Symbol":    "The component, function or library it is about; for a group, the same as `File`",
+			"Lead.File":      "Relative path; for a group, the folder its leads are in (ending in `/`) or the one file that mentions them all",
+			"Lead.Line":      "1-based; 0 for a group",
+			"Lead.Reason":    "Why it is listed. It also says when `Evidence` leaves calls out, and how many more there are than when a group or `event-direct` lead was dismissed",
+			"Lead.Evidence":  "The places to read. A group names every one of its leads here; an event lead lists at most the first 10 calls, and `Reason` then says how many there are: search for the rest",
+			"Lead.Check":     "The question to answer from the code",
+			"Lead.Fix":       "What to do if it is real: a setting for `.appstorys-cli.yaml`, or an edit",
+			"Lead.Count":     "For a group, how many leads it stands for: more than 10, or fewer if a dismissed one has shrunk. For `event-direct`, how many calls it is about, which can be more than `Evidence` lists. 1 for any other lead",
+			"Lead.Dismissed": "The reason it was dismissed; only with `--all`, and left out for an open lead",
+
+			"LeadEvidence.File": "Relative path",
+			"LeadEvidence.Line": "1-based",
+			"LeadEvidence.Note": "A short piece of the source, with *** for a value in it that isn't the event's or screen's name; in a group, the lead's symbol, and for other kinds than screens its fix. Left out when there is none",
+
+			"SweepNotLoaded.Count":   "How many files",
+			"SweepNotLoaded.Folders": "The top-level folders they are in. If the app does use such a file, name its screens under `screens.extra`",
+
+			"SweepNotChecked.Platform": "`android`, `flutter` or `ios`",
+			"SweepNotChecked.Reason":   "Why it wasn't checked",
+
+			"DismissedLead.ID":     "The dismissed lead's ID, the only field that is matched",
+			"DismissedLead.Kind":   "Its kind, for people reading the config",
+			"DismissedLead.Symbol": "Its symbol, likewise",
+			"DismissedLead.Reason": "The reason given with `--reason`",
+			"DismissedLead.Count":  "How many leads a group stood for, or calls an `event-direct` lead was about: with more than that it is open again. 0 for any other lead, and for an entry without it, which covers any number",
+
 			"Item.Kind":       "`event`, `screen` or `position`",
 			"Item.Platforms":  "Platforms the item was found on",
 			"Item.CallSites":  "How many call sites use it",
@@ -224,7 +271,7 @@ func skillOptions() (skill.Options, error) {
 			{Code: ExitUsageOrConfig, Meaning: "Usage or config error (bad flag, bad value, unreadable config)"},
 			{Code: ExitProjectUnsupported, Meaning: "No project detected under `--root`, or the platform isn't supported by that command"},
 			{Code: ExitRegistrationFailed, Meaning: "Registration failed; unused in this version, which has no `events register`"},
-			{Code: ExitRefused, Meaning: "Refused: dirty git tree for `--apply`, an existing file differs for `skill export` without `--force`, or the repo is linked to a different app than the logged-in account"},
+			{Code: ExitRefused, Meaning: "Refused: uncommitted changes for `--apply` (other than to `.appstorys-cli.yaml`), an existing file differs for `skill export` without `--force`, or the repo is linked to a different app than the logged-in account"},
 		},
 	}, nil
 }

@@ -143,9 +143,9 @@ func TestPlanInitFlutterWritesImport(t *testing.T) {
 			src:       "import 'package:flutter/material.dart';\nimport 'app.dart' as app;\n\nvoid main() {\n  runApp(app.App());\n}\n",
 			wantAfter: "import 'app.dart' as app;\n",
 		},
-		"after exports and parts": {
+		"after exports, before parts": { // Dart rejects an import after a part
 			src:       "library main;\n\nimport 'a.dart';\nexport 'b.dart';\npart 'c.dart';\n\nvoid main() {\n  runApp(App());\n}\n",
-			wantAfter: "part 'c.dart';\n",
+			wantAfter: "export 'b.dart';\n",
 		},
 		"no imports": {
 			src:       "void main() {\n  runApp(App());\n}\n",
@@ -239,12 +239,12 @@ func TestInitFlutterPrintsItsSteps(t *testing.T) {
 			t.Errorf("init output lacks %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "add appstorys_sdk_3_0 to pubspec.yaml") {
+	if strings.Contains(out, "add `appstorys_sdk_3_0: 5.0.2` to pubspec.yaml") {
 		t.Errorf("init asks to add a dependency the app already has:\n%s", out)
 	}
 
 	bare := flutterInitApp(t, "void main() {\n  runApp(App());\n}\n", "")
-	if out := runRootCmd(t, bare, "init"); !strings.Contains(out, "add appstorys_sdk_3_0 to pubspec.yaml") {
+	if out := runRootCmd(t, bare, "init"); !strings.Contains(out, "add `appstorys_sdk_3_0: 5.0.2` to pubspec.yaml") {
 		t.Errorf("init output lacks the dependency step for an app without the SDK:\n%s", out)
 	}
 }

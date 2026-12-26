@@ -90,7 +90,7 @@ func TestScanProjectFlutter(t *testing.T) {
 	for _, s := range sites {
 		byKind[s.Kind] = append(byKind[s.Kind], s)
 	}
-	for _, kind := range []string{"init", "screen", "event", "overlay-host", "placement", "tag"} {
+	for _, kind := range []string{"init", "screen", "event", "overlay-host", "placement"} {
 		if len(byKind[kind]) == 0 {
 			t.Errorf("no %s call sites found in flutter fixture", kind)
 		}

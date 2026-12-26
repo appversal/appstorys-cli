@@ -457,3 +457,29 @@ func TestReadTargetMembershipSkipsLocalPackageSources(t *testing.T) {
 		t.Error("the app target's file was dropped")
 	}
 }
+
+// A file one app target leaves out of a folder it shares is still in the other.
+func TestReadTargetMembershipFileOneAppTargetLeavesOut(t *testing.T) {
+	dir := t.TempDir()
+	writePBX(t, dir, `// !$*UTF8*$!
+{
+	objects = {
+		X1 = {isa = PBXFileSystemSynchronizedBuildFileExceptionSet; membershipExceptions = (Main.swift, None.swift); target = T2; };
+		X2 = {isa = PBXFileSystemSynchronizedBuildFileExceptionSet; membershipExceptions = (None.swift); target = T1; };
+		Y1 = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (X1, X2); path = App; sourceTree = "<group>"; };
+		G0 = {isa = PBXGroup; children = (Y1); sourceTree = "<group>"; };
+		T1 = {isa = PBXNativeTarget; buildPhases = (); fileSystemSynchronizedGroups = (Y1); name = App; productType = "com.apple.product-type.application"; };
+		T2 = {isa = PBXNativeTarget; buildPhases = (); fileSystemSynchronizedGroups = (Y1); name = Clip; productType = "com.apple.product-type.application.on-demand-install-capable"; };
+		P1 = {isa = PBXProject; mainGroup = G0; targets = (T1, T2); };
+	};
+	rootObject = P1;
+}
+`)
+	m := ReadTargetMembership(dir, []string{"App.xcodeproj/project.pbxproj"})
+	if !m.Keeps("App/Main.swift") {
+		t.Error("App/Main.swift is still in the App target")
+	}
+	if m.Keeps("App/None.swift") {
+		t.Error("App/None.swift is in no app target")
+	}
+}

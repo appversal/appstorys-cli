@@ -6,7 +6,7 @@ func TestLoadAllPlatforms(t *testing.T) {
 	want := map[string]string{
 		"android":      "5.0.2",
 		"flutter":      "5.0.2",
-		"react-native": "5.0.0",
+		"react-native": "5.0.2",
 		"ios":          "5.0.6",
 	}
 

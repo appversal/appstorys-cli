@@ -51,6 +51,10 @@ func TestPlanIntegrateReactNativeStaticNavigatorApp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("planIntegrateReactNative() error = %v", err)
 	}
+	if len(suggestions) == 0 || suggestions[0].Anchor != rnImportAnchor {
+		t.Fatalf("suggestions = %+v, want the SDK import first", suggestions)
+	}
+	suggestions = suggestions[1:]
 	if len(suggestions) != 2 {
 		t.Fatalf("suggestions = %d, want 2 (paired open/close edit): %+v", len(suggestions), suggestions)
 	}

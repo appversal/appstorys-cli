@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -36,12 +37,15 @@ func blockSnippet(data []byte, at int, body string) string {
 // grandparent directory, by the src/main/AndroidManifest.xml
 // convention).
 //
+// key is false when the init call there is doesn't take the key yet: then only the
+// SDK itself is wired.
+//
 // Only .gradle.kts files are touched: a plain .gradle (Groovy DSL) file
 // isn't parsed by the Kotlin grammar and would silently misdetect
 // blocks if we tried, so it's left as a manual step instead — a wrong
 // Gradle edit breaks the build, which is a much worse failure mode than
 // not proposing one.
-func planGradleAndroid(app *App, manifestPath string) ([]suggest.Suggestion, error) {
+func planGradleAndroid(app *App, manifestPath string, key bool) ([]suggest.Suggestion, error) {
 	sdkVersion := "5.0.2"
 	if m, err := symbols.LoadPlatform("android"); err == nil {
 		sdkVersion = m.SDKVersion
@@ -55,13 +59,13 @@ func planGradleAndroid(app *App, manifestPath string) ([]suggest.Suggestion, err
 		suggestions = append(suggestions, *s)
 	}
 
-	moduleDir := filepath.Dir(filepath.Dir(filepath.Dir(manifestPath))) // .../src/main/AndroidManifest.xml -> module dir
-	moduleGradle := filepath.Join(moduleDir, "build.gradle.kts")
+	moduleDir := path.Dir(path.Dir(path.Dir(manifestPath))) // .../src/main/AndroidManifest.xml -> module dir
+	moduleGradle := path.Join(moduleDir, "build.gradle.kts")
 	if !fileExistsAt(app.Root, moduleGradle) {
 		return suggestions, nil // Groovy build.gradle, or none at all: manual step
 	}
 
-	more, err := planAppModuleGradle(app, moduleGradle, sdkVersion)
+	more, err := planAppModuleGradle(app, moduleGradle, sdkVersion, key)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +117,7 @@ func planJitpackRepo(app *App) (*suggest.Suggestion, error) {
 	return nil, nil // no repositories block found: leave it as a manual step
 }
 
-func planAppModuleGradle(app *App, moduleGradle, sdkVersion string) ([]suggest.Suggestion, error) {
+func planAppModuleGradle(app *App, moduleGradle, sdkVersion string, key bool) ([]suggest.Suggestion, error) {
 	data, err := os.ReadFile(filepath.Join(app.Root, moduleGradle))
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", moduleGradle, err)
@@ -143,6 +147,9 @@ func planAppModuleGradle(app *App, moduleGradle, sdkVersion string) ([]suggest.S
 		}
 	}
 
+	if !key {
+		return suggestions, nil
+	}
 	if !strings.Contains(content, "buildConfig = true") && !strings.Contains(content, "buildConfig=true") {
 		if at, ok := kotlin.LocateBlock(tree, data, "android", "buildFeatures"); ok {
 			suggestions = append(suggestions, suggest.Suggestion{

@@ -1,0 +1,322 @@
+diff --git a/app/AppContainer.tsx b/app/AppContainer.tsx
+index 37ce6ec..7dfcfde 100644
+--- a/app/AppContainer.tsx
++++ b/app/AppContainer.tsx
+@@ -6,6 +6,7 @@ import { useSelector } from 'react-redux';
+ import { type IApplicationState } from './definitions/redux';
+ import { RootEnum } from './definitions/redux/TRootEnum';
+ import Navigation from './lib/navigation/appNavigation';
++import { useMaintenance } from './lib/hooks/useMaintenance';
+ import { useMasterDetail } from './lib/hooks/useMasterDetail';
+ import { defaultHeader, getActiveRouteName, navigationTheme } from './lib/methods/helpers/navigation';
+ import OutsideStack from './stacks/OutsideStack';
+@@ -13,6 +14,7 @@ import InsideStack from './stacks/InsideStack';
+ import MasterDetailStack from './stacks/MasterDetailStack';
+ import ShareExtensionStack from './stacks/ShareExtensionStack';
+ import AuthLoadingView from './views/AuthLoadingView';
++import MaintenanceView from './views/MaintenanceView';
+ import SetUsernameView from './views/SetUsernameView';
+ import { ThemeContext } from './theme';
+ import { setCurrentScreen } from './lib/methods/helpers/log';
+@@ -68,6 +70,7 @@ const { navigationRef } = Navigation;
+ const AppContainer = () => {
+ 	const { theme } = useContext(ThemeContext);
+ 	const root = useSelector((state: IApplicationState) => state.app.root);
++	const maintenance = useMaintenance();
+ 
+ 	useEffect(() => {
+ 		if (root) {
+@@ -82,6 +85,10 @@ const AppContainer = () => {
+ 		return null;
+ 	}
+ 
++	if (maintenance.active) {
++		return <MaintenanceView until={maintenance.until} onRetry={maintenance.check} />;
++	}
++
+ 	return (
+ 		<>
+ 			<MediaCallHeader />
+diff --git a/app/containers/PrivacyScreen.tsx b/app/containers/PrivacyScreen.tsx
+new file mode 100644
+index 0000000..0345aea
+--- /dev/null
++++ b/app/containers/PrivacyScreen.tsx
+@@ -0,0 +1,21 @@
++import { useEffect, useState } from 'react';
++import { AppState, StyleSheet, View } from 'react-native';
++
++import { useTheme } from '../theme';
++
++const PrivacyScreen = () => {
++	const { colors } = useTheme();
++	const [isCovered, setIsCovered] = useState(false);
++
++	useEffect(() => {
++		const subscription = AppState.addEventListener('change', state => setIsCovered(state === 'inactive'));
++		return () => subscription.remove();
++	}, []);
++
++	if (!isCovered) {
++		return null;
++	}
++	return <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.surfaceRoom }]} />;
++};
++
++export default PrivacyScreen;
+diff --git a/app/index.tsx b/app/index.tsx
+index c271d53..bf1b967 100644
+--- a/app/index.tsx
++++ b/app/index.tsx
+@@ -14,6 +14,7 @@ import { ActionSheetProvider } from './containers/ActionSheet/Provider';
+ import ConferenceCall from './containers/ConferenceCall';
+ import InAppNotification from './containers/InAppNotification';
+ import Loading from './containers/Loading';
++import PrivacyScreen from './containers/PrivacyScreen';
+ import StatusBar from './containers/StatusBar';
+ import ThemeContextProvider from './containers/ThemeContextProvider';
+ import Toast from './containers/Toast';
+@@ -182,6 +183,7 @@ export default class Root extends Component<{}, IState> {
+ 										<ConferenceCall />
+ 										<Toast />
+ 										<Loading />
++										<PrivacyScreen />
+ 									</ActionSheetProvider>
+ 								</KeyboardProvider>
+ 							</GestureHandlerRootView>
+diff --git a/app/lib/hooks/useMaintenance.ts b/app/lib/hooks/useMaintenance.ts
+new file mode 100644
+index 0000000..212952e
+--- /dev/null
++++ b/app/lib/hooks/useMaintenance.ts
+@@ -0,0 +1,33 @@
++import { useCallback, useEffect, useState } from 'react';
++
++import fetch from '../methods/helpers/fetch';
++import { useAppSelector } from './useAppSelector';
++
++interface IMaintenance {
++	active: boolean;
++	until?: string;
++}
++
++/** Asks when the connection to the workspace fails. */
++export const useMaintenance = () => {
++	const server = useAppSelector(state => state.server.server);
++	const failure = useAppSelector(state => state.server.failure);
++	const [maintenance, setMaintenance] = useState<IMaintenance>({ active: false });
++
++	const check = useCallback(async () => {
++		try {
++			const response = await fetch(`${server}/api/v1/maintenance`);
++			setMaintenance(response.ok ? await response.json() : { active: false });
++		} catch {
++			setMaintenance({ active: false });
++		}
++	}, [server]);
++
++	useEffect(() => {
++		if (server && failure) {
++			check();
++		}
++	}, [server, failure, check]);
++
++	return { ...maintenance, check };
++};
+diff --git a/app/lib/methods/helpers/scrollPosition.ts b/app/lib/methods/helpers/scrollPosition.ts
+new file mode 100644
+index 0000000..418ef13
+--- /dev/null
++++ b/app/lib/methods/helpers/scrollPosition.ts
+@@ -0,0 +1,7 @@
++const positions = new Map<string, number>();
++
++export const trackScrollEvent = (list: string, y: number): void => {
++	positions.set(list, y);
++};
++
++export const getPosition = (list: string): { x: number; y: number } => ({ x: 0, y: positions.get(list) ?? 0 });
+diff --git a/app/lib/methods/helpers/usage.ts b/app/lib/methods/helpers/usage.ts
+new file mode 100644
+index 0000000..6388fd3
+--- /dev/null
++++ b/app/lib/methods/helpers/usage.ts
+@@ -0,0 +1,7 @@
++import sdk from '~/lib/services/sdk';
++
++export const trackUsageEvent = (feature: string, params: { [key: string]: string | number | boolean } = {}): void => {
++	sdk.post('statistics.telemetry', { params: [{ eventName: feature, timestamp: Date.now(), ...params }] } as any).catch(() => {
++		// Losing one is fine
++	});
++};
+diff --git a/app/views/CreateDiscussionView/index.tsx b/app/views/CreateDiscussionView/index.tsx
+index a7eec60..a2706cc 100644
+--- a/app/views/CreateDiscussionView/index.tsx
++++ b/app/views/CreateDiscussionView/index.tsx
+@@ -14,6 +14,7 @@ import { ControlledFormTextInput } from '~/containers/TextInput/ControlledFormTe
+ import { createDiscussionRequest, type ICreateDiscussionRequestData } from '~/actions/createDiscussion';
+ import SafeAreaView from '~/containers/SafeAreaView';
+ import { events, logEvent } from '~/lib/methods/helpers/log';
++import { trackUsageEvent } from '~/lib/methods/helpers/usage';
+ import styles from './styles';
+ import SelectChannel from './SelectChannel';
+ import { type ICreateChannelViewProps, type IResult, type IError } from './interfaces';
+@@ -121,6 +122,7 @@ const CreateDiscussionView = ({ route, navigation }: ICreateChannelViewProps) =>
+ 			params.encrypted = encrypted ?? false;
+ 		}
+ 		dispatch(createDiscussionRequest(params));
++		trackUsageEvent('discussion_created', { members: users.length });
+ 	};
+ 
+ 	useA11yErrorAnnouncement({ errors, inputValues });
+diff --git a/app/views/DirectoryView/index.tsx b/app/views/DirectoryView/index.tsx
+index 46316a3..1ae4c13 100644
+--- a/app/views/DirectoryView/index.tsx
++++ b/app/views/DirectoryView/index.tsx
+@@ -13,6 +13,8 @@ import { useActionSheet } from '~/containers/ActionSheet/Provider';
+ import { type ChatsStackParamList } from '~/stacks/types';
+ import { type MasterDetailInsideStackParamList } from '~/stacks/MasterDetailStack/types';
+ import I18n from '~/i18n';
++import { getPosition, trackScrollEvent } from '~/lib/methods/helpers/scrollPosition';
++import { trackUsageEvent } from '~/lib/methods/helpers/usage';
+ import { stackedSearchBarOptions, nativeHeaderContentInset } from '~/lib/methods/helpers/navigation';
+ import SearchBox from '~/containers/SearchBox';
+ import ActivityIndicator from '~/containers/ActivityIndicator';
+@@ -166,6 +168,7 @@ const DirectoryView = ({ navigation }: IDirectoryViewProps): ReactElement => {
+ 				goRoomMethod({ item: goRoomItem, isMasterDetail });
+ 			};
+ 			try {
++				trackUsageEvent('directory_opened_item', { type });
+ 				if (type === 'users') {
+ 					const result = await createDirectMessage(item.username as string);
+ 					if (result.success) {
+@@ -222,6 +225,8 @@ const DirectoryView = ({ navigation }: IDirectoryViewProps): ReactElement => {
+ 				style={styles.list}
+ 				contentContainerStyle={[styles.listContainer, { paddingBottom: bottom }]}
+ 				extraData={type}
++				contentOffset={getPosition('directory')}
++				onMomentumScrollEnd={e => trackScrollEvent('directory', e.nativeEvent.contentOffset.y)}
+ 				keyExtractor={item => item._id}
+ 				renderItem={renderItem}
+ 				ItemSeparatorComponent={RowSeparator}
+diff --git a/app/views/DiscussionsView/index.tsx b/app/views/DiscussionsView/index.tsx
+index c1ed1ef..21bb377 100644
+--- a/app/views/DiscussionsView/index.tsx
++++ b/app/views/DiscussionsView/index.tsx
+@@ -11,6 +11,7 @@ import { type TThreadModel } from '~/definitions/IThread';
+ import { type ChatsStackParamList } from '~/stacks/types';
+ import ActivityIndicator from '~/containers/ActivityIndicator';
+ import I18n from '~/i18n';
++import { getPosition, trackScrollEvent } from '~/lib/methods/helpers/scrollPosition';
+ import { nativeHeaderContentInset } from '~/lib/methods/helpers/navigation';
+ import { screenBackgroundColor } from '~/lib/methods/helpers/screenBackgroundColor';
+ import { headerLeftCloseModal } from '~/lib/methods/helpers/navigation/headerActions';
+@@ -166,6 +167,8 @@ const DiscussionsView = () => {
+ 				data={isSearching ? search : discussions}
+ 				renderItem={renderItem}
+ 				keyExtractor={(item: any) => item._id}
++				contentOffset={getPosition('discussions')}
++				onMomentumScrollEnd={e => trackScrollEvent('discussions', e.nativeEvent.contentOffset.y)}
+ 				style={{ backgroundColor: screenBackgroundColor(colors, 'surfaceRoom') }}
+ 				contentContainerStyle={[styles.contentContainer, { paddingBottom: bottom }]}
+ 				onEndReachedThreshold={0.5}
+diff --git a/app/views/MaintenanceView.tsx b/app/views/MaintenanceView.tsx
+new file mode 100644
+index 0000000..a20501e
+--- /dev/null
++++ b/app/views/MaintenanceView.tsx
+@@ -0,0 +1,53 @@
++import { StyleSheet, Text, View } from 'react-native';
++
++import Button from '../containers/Button';
++import { CustomIcon } from '../containers/CustomIcon';
++import { useTheme } from '../theme';
++import sharedStyles from './Styles';
++
++const styles = StyleSheet.create({
++	container: {
++		flex: 1,
++		justifyContent: 'center',
++		padding: 24
++	},
++	icon: {
++		alignSelf: 'center',
++		marginBottom: 24
++	},
++	title: {
++		fontSize: 24,
++		marginBottom: 12,
++		...sharedStyles.textBold,
++		...sharedStyles.textAlignCenter
++	},
++	description: {
++		fontSize: 16,
++		lineHeight: 24,
++		marginBottom: 32,
++		...sharedStyles.textRegular,
++		...sharedStyles.textAlignCenter
++	}
++});
++
++interface IMaintenanceView {
++	until?: string;
++	onRetry: () => void;
++}
++
++const MaintenanceView = ({ until, onRetry }: IMaintenanceView) => {
++	const { colors } = useTheme();
++
++	return (
++		<View style={[styles.container, { backgroundColor: colors.surfaceRoom }]} testID='maintenance-view'>
++			<CustomIcon name='warning' size={48} color={colors.statusFontWarning} style={styles.icon} />
++			<Text style={[styles.title, { color: colors.fontTitlesLabels }]}>Your workspace is being updated</Text>
++			<Text style={[styles.description, { color: colors.fontDefault }]}>
++				{until ? `It should be back at ${until}.` : 'It should be back soon.'}
++			</Text>
++			<Button title='Try again' type='primary' onPress={onRetry} testID='maintenance-view-retry' />
++		</View>
++	);
++};
++
++export default MaintenanceView;
+diff --git a/app/views/StatusView/index.tsx b/app/views/StatusView/index.tsx
+index b0e7fcf..6224c5e 100644
+--- a/app/views/StatusView/index.tsx
++++ b/app/views/StatusView/index.tsx
+@@ -21,6 +21,7 @@ import { useMasterDetail } from '~/lib/hooks/useMasterDetail';
+ import I18n from '~/i18n';
+ import { showToast } from '~/lib/methods/helpers/showToast';
+ import { setUserStatus } from '~/lib/services/restApi';
++import { trackUsageEvent } from '~/lib/methods/helpers/usage';
+ import { getUserSelector } from '~/selectors/login';
+ import { showErrorAlertWithEMessage } from '~/lib/methods/helpers/info';
+ import { compareServerVersion } from '~/lib/methods/helpers/compareServerVersion';
+@@ -146,6 +147,7 @@ const StatusView = (): ReactElement => {
+ 		const statusExpiry = expiresAt !== undefined ? { statusExpiresAt: expiresAt ?? undefined } : {};
+ 		try {
+ 			await setUserStatus(status, statusText, expiresAt);
++			trackUsageEvent('status_changed', { expires: !!expiresAt });
+ 			dispatch(
+ 				setUser({
+ 					statusText,
+diff --git a/app/views/ThreadMessagesView/index.tsx b/app/views/ThreadMessagesView/index.tsx
+index 335d5f0..b5509dd 100644
+--- a/app/views/ThreadMessagesView/index.tsx
++++ b/app/views/ThreadMessagesView/index.tsx
+@@ -10,6 +10,7 @@ import { Component, createRef } from 'react';
+ 
+ import ActivityIndicator from '~/containers/ActivityIndicator';
+ import I18n from '~/i18n';
++import { getPosition, trackScrollEvent } from '~/lib/methods/helpers/scrollPosition';
+ import { headerLeftCloseModal } from '~/lib/methods/helpers/navigation/headerActions';
+ import { nativeHeaderContentInset } from '~/lib/methods/helpers/navigation';
+ import { screenBackgroundColor } from '~/lib/methods/helpers/screenBackgroundColor';
+@@ -467,6 +468,8 @@ class ThreadMessagesView extends Component<IThreadMessagesViewProps, IThreadMess
+ 				data={displayingThreads}
+ 				extraData={this.state}
+ 				renderItem={this.renderItem}
++				contentOffset={getPosition('threads')}
++				onMomentumScrollEnd={e => trackScrollEvent('threads', e.nativeEvent.contentOffset.y)}
+ 				style={[styles.list, { backgroundColor: screenBackgroundColor(themes[theme], 'surfaceRoom') }]}
+ 				contentContainerStyle={[styles.contentContainer, { paddingBottom: hasNativeHeaderBar ? 0 : insets.bottom }]}
+ 				onEndReached={this.load}

@@ -1,0 +1,427 @@
+diff --git a/app/app.tsx b/app/app.tsx
+index b7fea62..74dc499 100644
+--- a/app/app.tsx
++++ b/app/app.tsx
+@@ -28,6 +28,7 @@ import { AuthProvider } from "./context/AuthContext" // @demo remove-current-lin
+ import { initI18n } from "./i18n"
+ import { AppNavigator } from "./navigators/AppNavigator"
+ import { useNavigationPersistence } from "./navigators/navigationUtilities"
++import { startActivityReports } from "./services/activity"
+ import { ThemeProvider } from "./theme/context"
+ import { customFontsToLoad } from "./theme/typography"
+ import { loadDateFnsLocale } from "./utils/formatDate"
+@@ -77,6 +78,8 @@ export function App() {
+       .then(() => loadDateFnsLocale())
+   }, [])
+ 
++  useEffect(() => startActivityReports(), [])
++
+   // Before we show the app, we have to wait for our state to be ready.
+   // In the meantime, don't render anything. This will be the background
+   // color set in native by rootView's background color.
+diff --git a/app/components/ReleaseNotes.tsx b/app/components/ReleaseNotes.tsx
+new file mode 100644
+index 0000000..6903003
+--- /dev/null
++++ b/app/components/ReleaseNotes.tsx
+@@ -0,0 +1,62 @@
++import { useState } from "react"
++import { Modal, TextStyle, ViewStyle } from "react-native"
++import * as Application from "expo-application"
++
++import { Button } from "@/components/Button"
++import { ListItem } from "@/components/ListItem"
++import { Screen } from "@/components/Screen"
++import { Text } from "@/components/Text"
++import type { ThemedStyle } from "@/theme/types"
++import { useAppTheme } from "@/theme/context"
++import { loadString, saveString } from "@/utils/storage"
++
++const SEEN_KEY = "releaseNotes.seen"
++
++const NOTES = [
++  "Play episodes in the background",
++  "Favorites are kept when you log out",
++  "Faster start on older phones",
++]
++
++/**
++ * What changed in this version.
++ */
++export function ReleaseNotes() {
++  const { themed } = useAppTheme()
++  const version = Application.nativeApplicationVersion ?? ""
++  const [isVisible, setIsVisible] = useState(() => loadString(SEEN_KEY) !== version)
++
++  function close() {
++    saveString(SEEN_KEY, version)
++    setIsVisible(false)
++  }
++
++  return (
++    <Modal visible={isVisible} animationType="slide" onRequestClose={close}>
++      <Screen
++        preset="scroll"
++        safeAreaEdges={["top", "bottom"]}
++        contentContainerStyle={themed($container)}
++      >
++        <Text preset="heading" text={`New in ${version}`} style={themed($title)} />
++        {NOTES.map((note) => (
++          <ListItem key={note} text={note} leftIcon="check" />
++        ))}
++        <Button text="Got it" style={themed($button)} onPress={close} />
++      </Screen>
++    </Modal>
++  )
++}
++
++const $container: ThemedStyle<ViewStyle> = ({ spacing }) => ({
++  paddingTop: spacing.lg + spacing.xl,
++  paddingHorizontal: spacing.lg,
++})
++
++const $title: ThemedStyle<TextStyle> = ({ spacing }) => ({
++  marginBottom: spacing.md,
++})
++
++const $button: ThemedStyle<ViewStyle> = ({ spacing }) => ({
++  marginTop: spacing.xl,
++})
+diff --git a/app/context/EpisodeContext.tsx b/app/context/EpisodeContext.tsx
+index f2b551e..8c90284 100644
+--- a/app/context/EpisodeContext.tsx
++++ b/app/context/EpisodeContext.tsx
+@@ -9,6 +9,7 @@ import {
+ } from "react"
+ 
+ import { translate } from "@/i18n/translate"
++import { activity } from "@/services/activity"
+ import { api } from "@/services/api"
+ import type { EpisodeItem } from "@/services/api/types"
+ import { formatDate } from "@/utils/formatDate"
+@@ -50,8 +51,10 @@ export const EpisodeProvider: FC<PropsWithChildren<EpisodeProviderProps>> = ({ c
+     (episode: EpisodeItem) => {
+       if (favorites.some((fav) => fav === episode.guid)) {
+         setFavorites((prev) => prev.filter((fav) => fav !== episode.guid))
++        activity.emit("episode_unfavorited", { guid: episode.guid })
+       } else {
+         setFavorites((prev) => [...prev, episode.guid])
++        activity.emit("episode_favorited", { guid: episode.guid })
+       }
+     },
+     [favorites],
+diff --git a/app/navigators/AppNavigator.tsx b/app/navigators/AppNavigator.tsx
+index 60d0183..f4a9ac7 100644
+--- a/app/navigators/AppNavigator.tsx
++++ b/app/navigators/AppNavigator.tsx
+@@ -9,10 +9,13 @@ import { createNativeStackNavigator } from "@react-navigation/native-stack"
+ 
+ import Config from "@/config"
+ import { useAuth } from "@/context/AuthContext" // @demo remove-current-line
++import { Backdrop } from "@/screens/Backdrop"
+ import { ErrorBoundary } from "@/screens/ErrorScreen/ErrorBoundary"
+ import { LoginScreen } from "@/screens/LoginScreen" // @demo remove-current-line
++import { UpdateRequiredScreen } from "@/screens/UpdateRequiredScreen"
+ import { WelcomeScreen } from "@/screens/WelcomeScreen"
+ import { useAppTheme } from "@/theme/context"
++import { useIsOutdated } from "@/utils/useIsOutdated"
+ 
+ import { DemoNavigator } from "./DemoNavigator" // @demo remove-current-line
+ import { navigationRef, useBackButtonHandler } from "./navigationUtilities"
+@@ -68,13 +71,17 @@ const AppStack = () => {
+ 
+ export const AppNavigator = (props: NavigationProps) => {
+   const { navigationTheme } = useAppTheme()
++  const isOutdated = useIsOutdated()
+ 
+   useBackButtonHandler((routeName) => exitRoutes.includes(routeName))
+ 
++  if (isOutdated) return <UpdateRequiredScreen />
++
+   return (
+     <NavigationContainer ref={navigationRef} theme={navigationTheme} {...props}>
+       <ErrorBoundary catchErrors={Config.catchErrors}>
+         <AppStack />
++        <Backdrop />
+       </ErrorBoundary>
+     </NavigationContainer>
+   )
+diff --git a/app/navigators/DemoNavigator.tsx b/app/navigators/DemoNavigator.tsx
+index 5304ecd..f29cdc4 100644
+--- a/app/navigators/DemoNavigator.tsx
++++ b/app/navigators/DemoNavigator.tsx
+@@ -3,6 +3,7 @@ import { createBottomTabNavigator } from "@react-navigation/bottom-tabs"
+ import { useSafeAreaInsets } from "react-native-safe-area-context"
+ 
+ import { Icon } from "@/components/Icon"
++import { ReleaseNotes } from "@/components/ReleaseNotes"
+ import { EpisodeProvider } from "@/context/EpisodeContext"
+ import { translate } from "@/i18n/translate"
+ import { DemoCommunityScreen } from "@/screens/DemoCommunityScreen"
+@@ -96,6 +97,7 @@ export function DemoNavigator() {
+           }}
+         />
+       </Tab.Navigator>
++      <ReleaseNotes />
+     </EpisodeProvider>
+   )
+ }
+diff --git a/app/screens/Backdrop.tsx b/app/screens/Backdrop.tsx
+new file mode 100644
+index 0000000..fdf612a
+--- /dev/null
++++ b/app/screens/Backdrop.tsx
+@@ -0,0 +1,28 @@
++import { StyleSheet, View, ViewStyle } from "react-native"
++
++import type { ThemedStyle } from "@/theme/types"
++import { useAppTheme } from "@/theme/context"
++
++/**
++ * A rounded shape in the theme's tint.
++ */
++export function Backdrop() {
++  const { themed } = useAppTheme()
++
++  return (
++    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
++      <View style={themed($shape)} />
++    </View>
++  )
++}
++
++const $shape: ThemedStyle<ViewStyle> = ({ colors }) => ({
++  position: "absolute",
++  top: -120,
++  right: -80,
++  width: 320,
++  height: 320,
++  borderRadius: 160,
++  opacity: 0.08,
++  backgroundColor: colors.tint,
++})
+diff --git a/app/screens/DemoCommunityScreen.tsx b/app/screens/DemoCommunityScreen.tsx
+index 3acf6af..2f57fcc 100644
+--- a/app/screens/DemoCommunityScreen.tsx
++++ b/app/screens/DemoCommunityScreen.tsx
+@@ -10,6 +10,7 @@ import type { ThemedStyle } from "@/theme/types"
+ import { useAppTheme } from "@/theme/context"
+ import { $styles } from "@/theme/styles"
+ import { openLinkInBrowser } from "@/utils/openLinkInBrowser"
++import { lastPosition, trackPosition } from "@/utils/scrollPosition"
+ 
+ const chainReactLogo = require("@assets/images/demo/cr-logo.png")
+ const reactNativeLiveLogo = require("@assets/images/demo/rnl-logo.png")
+@@ -20,7 +21,15 @@ export const DemoCommunityScreen: FC<DemoTabScreenProps<"DemoCommunity">> =
+   function DemoCommunityScreen(_props) {
+     const { themed } = useAppTheme()
+     return (
+-      <Screen preset="scroll" contentContainerStyle={$styles.container} safeAreaEdges={["top"]}>
++      <Screen
++        preset="scroll"
++        contentContainerStyle={$styles.container}
++        safeAreaEdges={["top"]}
++        ScrollViewProps={{
++          contentOffset: { x: 0, y: lastPosition("community") },
++          onScrollEndDrag: (e) => trackPosition("community", e.nativeEvent.contentOffset.y),
++        }}
++      >
+         <Text preset="heading" tx="demoCommunityScreen:title" style={themed($title)} />
+         <Text tx="demoCommunityScreen:tagLine" style={themed($tagline)} />
+ 
+diff --git a/app/screens/DemoPodcastListScreen.tsx b/app/screens/DemoPodcastListScreen.tsx
+index ce28602..a166315 100644
+--- a/app/screens/DemoPodcastListScreen.tsx
++++ b/app/screens/DemoPodcastListScreen.tsx
+@@ -37,6 +37,7 @@ import { useAppTheme } from "@/theme/context"
+ import { $styles } from "@/theme/styles"
+ import { delay } from "@/utils/delay"
+ import { openLinkInBrowser } from "@/utils/openLinkInBrowser"
++import { lastPosition, trackPosition } from "@/utils/scrollPosition"
+ 
+ const ICON_SIZE = 14
+ 
+@@ -84,6 +85,8 @@ export const DemoPodcastListScreen: FC<DemoTabScreenProps<"DemoPodcastList">> =
+         contentContainerStyle={themed([$styles.container, $listContentContainer])}
+         data={episodesForList}
+         extraData={totalEpisodes + totalFavorites}
++        contentOffset={{ x: 0, y: lastPosition("podcasts") }}
++        onScrollEndDrag={(e) => trackPosition("podcasts", e.nativeEvent.contentOffset.y)}
+         refreshing={refreshing}
+         onRefresh={manualRefresh}
+         keyExtractor={(item) => item.guid}
+diff --git a/app/screens/LoginScreen.tsx b/app/screens/LoginScreen.tsx
+index 6756c71..4489d31 100644
+--- a/app/screens/LoginScreen.tsx
++++ b/app/screens/LoginScreen.tsx
+@@ -9,6 +9,7 @@ import { Text } from "@/components/Text"
+ import { TextField, type TextFieldAccessoryProps } from "@/components/TextField"
+ import { useAuth } from "@/context/AuthContext"
+ import type { AppStackScreenProps } from "@/navigators/navigationTypes"
++import { activity } from "@/services/activity"
+ import type { ThemedStyle } from "@/theme/types"
+ import { useAppTheme } from "@/theme/context"
+ 
+@@ -51,6 +52,7 @@ export const LoginScreen: FC<LoginScreenProps> = () => {
+ 
+     // We'll mock this with a fake token.
+     setAuthToken(String(Date.now()))
++    activity.emit("logged_in", { attempts: attemptsCount + 1 })
+   }
+ 
+   const PasswordRightAccessory: ComponentType<TextFieldAccessoryProps> = useMemo(
+diff --git a/app/screens/UpdateRequiredScreen.tsx b/app/screens/UpdateRequiredScreen.tsx
+new file mode 100644
+index 0000000..39d49c4
+--- /dev/null
++++ b/app/screens/UpdateRequiredScreen.tsx
+@@ -0,0 +1,52 @@
++import { FC } from "react"
++import { Linking, Platform, TextStyle, ViewStyle } from "react-native"
++
++import { Button } from "@/components/Button"
++import { Icon } from "@/components/Icon"
++import { Screen } from "@/components/Screen"
++import { Text } from "@/components/Text"
++import type { ThemedStyle } from "@/theme/types"
++import { useAppTheme } from "@/theme/context"
++
++const STORE_URL = Platform.select({
++  ios: "itms-apps://itunes.apple.com/app/id1477006384",
++  default: "market://details?id=com.helloworld",
++})
++
++export const UpdateRequiredScreen: FC = function UpdateRequiredScreen() {
++  const { themed } = useAppTheme()
++
++  return (
++    <Screen
++      preset="fixed"
++      safeAreaEdges={["top", "bottom"]}
++      contentContainerStyle={themed($contentContainer)}
++    >
++      <Icon icon="bell" size={64} />
++      <Text preset="heading" text="Time for an update" style={themed($heading)} />
++      <Text text="This version is no longer supported. Get the latest one to keep listening." />
++      <Button
++        preset="reversed"
++        text="Update now"
++        style={themed($button)}
++        onPress={() => Linking.openURL(STORE_URL)}
++      />
++    </Screen>
++  )
++}
++
++const $contentContainer: ThemedStyle<ViewStyle> = ({ spacing }) => ({
++  flex: 1,
++  alignItems: "center",
++  justifyContent: "center",
++  paddingHorizontal: spacing.lg,
++})
++
++const $heading: ThemedStyle<TextStyle> = ({ spacing }) => ({
++  marginVertical: spacing.md,
++})
++
++const $button: ThemedStyle<ViewStyle> = ({ spacing }) => ({
++  marginTop: spacing.xl,
++  alignSelf: "stretch",
++})
+diff --git a/app/services/activity.ts b/app/services/activity.ts
+new file mode 100644
+index 0000000..9e45993
+--- /dev/null
++++ b/app/services/activity.ts
+@@ -0,0 +1,28 @@
++import { api } from "@/services/api"
++
++type Listener = (what: string, details?: Record<string, unknown>) => void
++
++const listeners = new Set<Listener>()
++
++export const activity = {
++  emit(what: string, details?: Record<string, unknown>) {
++    listeners.forEach((listener) => listener(what, details))
++  },
++  subscribe(listener: Listener) {
++    listeners.add(listener)
++    return () => {
++      listeners.delete(listener)
++    }
++  },
++}
++
++/**
++ * Called once, when the app starts.
++ *
++ * @returns A function that stops it.
++ */
++export function startActivityReports() {
++  return activity.subscribe((what, details) => {
++    api.apisauce.post("activity", { what, details, at: Date.now() })
++  })
++}
+diff --git a/app/services/api/index.ts b/app/services/api/index.ts
+index 259d4b1..04b65aa 100644
+--- a/app/services/api/index.ts
++++ b/app/services/api/index.ts
+@@ -50,6 +50,14 @@ export class Api {
+     })
+   }
+ 
++  /**
++   * Gets the oldest build number the API still supports, or 0 if it can't say.
++   */
++  async getOldestSupportedBuild(): Promise<number> {
++    const response = await this.apisauce.get<{ oldestBuild: number }>("versions.json")
++    return response.data?.oldestBuild ?? 0
++  }
++
+   // @demo remove-block-start
+   /**
+    * Gets a list of recent React Native Radio episodes.
+diff --git a/app/utils/scrollPosition.ts b/app/utils/scrollPosition.ts
+new file mode 100644
+index 0000000..65564b8
+--- /dev/null
++++ b/app/utils/scrollPosition.ts
+@@ -0,0 +1,11 @@
++import { load, save } from "./storage"
++
++const KEY = "scrollPositions"
++
++export function trackPosition(list: string, offset: number) {
++  save(KEY, { ...load<Record<string, number>>(KEY), [list]: Math.round(offset) })
++}
++
++export function lastPosition(list: string) {
++  return load<Record<string, number>>(KEY)?.[list] ?? 0
++}
+diff --git a/app/utils/useIsOutdated.ts b/app/utils/useIsOutdated.ts
+new file mode 100644
+index 0000000..dd39b0b
+--- /dev/null
++++ b/app/utils/useIsOutdated.ts
+@@ -0,0 +1,21 @@
++import { useEffect, useState } from "react"
++import * as Application from "expo-application"
++
++import { api } from "@/services/api"
++
++/**
++ * Asks the API for the oldest build it still supports.
++ *
++ * @returns {boolean} true when this build is older than that.
++ */
++export function useIsOutdated() {
++  const [isOutdated, setIsOutdated] = useState(false)
++
++  useEffect(() => {
++    api.getOldestSupportedBuild().then((oldest) => {
++      setIsOutdated(Number(Application.nativeBuildVersion ?? 0) < oldest)
++    })
++  }, [])
++
++  return isOutdated
++}

@@ -163,3 +163,121 @@ func TestGitCleanIgnoresToolChurn(t *testing.T) {
 		t.Fatalf("GitClean() = %v, %v; want dirty: a source file changed", clean, err)
 	}
 }
+
+// Each place a multi-part edit touches is its own hunk, and a line that only
+// gets neighbours isn't shown as changed.
+func TestRenderManyHunks(t *testing.T) {
+	src := "import a\n\n1\n2\n3\n4\n5\n6\nf() {\n  body\n}\n"
+	got := RenderMany("x.js", []Edit{
+		{InsertAt: strings.Index(src, "f() {") + 5, Snippet: "\n  init"},
+		{InsertAt: strings.Index(src, "\n"), Snippet: "\nimport b"},
+	}, []byte(src))
+	want := `--- a/x.js
++++ b/x.js
+@@ -1,3 +1,4 @@
+ import a
++import b
+ 
+ 1
+@@ -7,5 +8,6 @@
+ 5
+ 6
+ f() {
++  init
+   body
+ }
+`
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// repo is a git repo of its own, with a way to write in it and to run git.
+func repo(t *testing.T) (dir string, write func(rel, content string), git func(args ...string)) {
+	t.Helper()
+	dir = t.TempDir()
+	git = func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write = func(rel, content string) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q")
+	write("App.tsx", "const a = 1\n")
+	git("add", "-A")
+	git("commit", "-qm", "base")
+	return dir, write, git
+}
+
+func wantClean(t *testing.T, want bool, root string, ignore ...string) {
+	t.Helper()
+	if clean, err := GitClean(root, ignore...); err != nil || clean != want {
+		t.Errorf("GitClean(%s, %q) = %v, %v; want %v", filepath.Base(root), ignore, clean, err, want)
+	}
+}
+
+const cfg = ".appstorys-cli.yaml"
+
+func TestGitCleanIgnoresTheConfig(t *testing.T) {
+	dir, write, git := repo(t)
+	write(cfg, "version: 1\n") // new
+	wantClean(t, true, dir, cfg)
+	wantClean(t, false, dir)
+	git("add", "-A")
+	wantClean(t, true, dir, cfg)
+	git("commit", "-qm", "config")
+	write(cfg, "version: 1\n# more\n") // modified
+	wantClean(t, true, dir, cfg)
+	wantClean(t, false, dir)
+
+	// A name that only ends the same is another file.
+	write("old"+cfg, "x")
+	wantClean(t, false, dir, cfg)
+}
+
+func TestGitCleanRefusesARenameOfTheConfig(t *testing.T) {
+	for _, names := range [][2]string{{cfg, "saved.yaml"}, {"saved.yaml", cfg}} {
+		dir, write, git := repo(t)
+		write(names[0], "version: 1\n")
+		git("add", "-A")
+		git("commit", "-qm", "config")
+		git("mv", names[0], names[1])
+		wantClean(t, false, dir, cfg)
+	}
+}
+
+// Git names files from the top of the repo, and quotes some of them.
+func TestGitCleanInASubfolder(t *testing.T) {
+	for _, app := range []string{"apps/mobile", "apps/my app é"} {
+		for _, quote := range []string{"true", "false"} {
+			dir, write, git := repo(t)
+			git("config", "core.quotePath", quote)
+			root := filepath.Join(dir, filepath.FromSlash(app))
+			write(app+"/"+cfg, "version: 1\n")
+			wantClean(t, true, root, cfg)
+			for _, other := range []string{"apps/other/" + cfg, cfg} {
+				write(other, "version: 1\n")
+				wantClean(t, false, root, cfg)
+				if err := os.Remove(filepath.Join(dir, filepath.FromSlash(other))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// A config the app is told to use may sit above it.
+			write("shared é.yaml", "version: 1\n")
+			wantClean(t, true, root, cfg, "../../shared é.yaml")
+		}
+	}
+}

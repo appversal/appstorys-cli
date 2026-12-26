@@ -50,14 +50,13 @@ func planIntegrateAndroid(app *App, sites []extract.CallSite) ([]suggest.Suggest
 		return nil, err
 	}
 	suggestions := append(compose, views...)
-	return append(suggestions, overlay...), nil
+	return withAndroidImports(app, append(suggestions, overlay...))
 }
 
 func planComposeNavHosts(app *App, sites []extract.CallSite) ([]suggest.Suggestion, error) {
-	adapter, _ := project.ByPlatform(project.Android)
-	files, err := adapter.Files(app.Root)
+	files, err := sourceFiles(app, project.Android)
 	if err != nil {
-		return nil, fmt.Errorf("listing files: %w", err)
+		return nil, err
 	}
 
 	pool, err := parse.NewPool(kotlin.Language(), 0)
@@ -216,7 +215,7 @@ func screenCallSuggestion(root string, classInfo kotlin.ClassInfo, activityName 
 			Kind:       "screen",
 			File:       classInfo.File,
 			InsertAt:   at,
-			Snippet:    "\n        " + call,
+			Snippet:    "\n        " + separated(data, at, call),
 			Anchor:     activityName,
 			Reason:     fmt.Sprintf("Track %s as screen %q in onResume", classInfo.Name, name),
 			Confidence: 0.6,
@@ -385,6 +384,9 @@ var screenNameSuffixes = []string{"Activity", "Fragment", "ViewController", "Scr
 // snake_case/kebab-case/slash-separated words and title-cases each. The
 // result is always shown for confirmation before it's ever applied — no
 // SDK call site's existing name is ever touched by this CLI.
+//
+// A run of capitals is one word up to the capital that starts the next one:
+// "ArticleURLList" is Article, URL, List.
 func deriveScreenName(raw string) string {
 	for _, suf := range screenNameSuffixes {
 		if strings.HasSuffix(raw, suf) && len(raw) > len(suf) {
@@ -406,7 +408,7 @@ func deriveScreenName(raw string) string {
 		switch {
 		case r == '_' || r == '-' || r == '/':
 			flush()
-		case r >= 'A' && r <= 'Z' && i > 0 && !(runes[i-1] >= 'A' && runes[i-1] <= 'Z'):
+		case i > 0 && startsWord(runes, i):
 			flush()
 			cur.WriteRune(r)
 		default:
@@ -422,4 +424,21 @@ func deriveScreenName(raw string) string {
 		words[i] = strings.ToUpper(w[:1]) + w[1:]
 	}
 	return strings.Join(words, " ")
+}
+
+// startsWord reports whether the capital at i starts a word of a camel-case name.
+func startsWord(name []rune, i int) bool {
+	upper := func(j int) bool { return j >= 0 && j < len(name) && name[j] >= 'A' && name[j] <= 'Z' }
+	lower := func(j int) bool { return j >= 0 && j < len(name) && name[j] >= 'a' && name[j] <= 'z' }
+	switch {
+	case !upper(i):
+		return false
+	case !upper(i - 1):
+		return true
+	case !lower(i+1) || name[i+1] == 's' && !lower(i+2): // inside URL, or URLs
+		return false
+	}
+	// The capital before it ends an acronym, or is the word "A". A lone other
+	// one belongs to this word: OAuth.
+	return upper(i-2) || name[i-1] == 'A' && i > 1
 }

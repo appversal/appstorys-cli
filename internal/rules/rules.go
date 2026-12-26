@@ -21,6 +21,8 @@ var defaults = map[string]Severity{
 	"init-missing":              SeverityError,
 	"init-multiple":             SeverityWarning,
 	"duplicate-widget-position": SeverityWarning,
+	"unknown-sdk-method":        SeverityError,
+	"event-properties-position": SeverityWarning,
 }
 
 var piiKeys = []string{"email", "phone", "password", "token", "address"}
@@ -61,6 +63,7 @@ func Run(sites []extract.CallSite, m *symbols.Map, overrides map[string]string) 
 	piiProperty(sites, add)
 	initCount(sites, add)
 	duplicateWidgetPosition(sites, add)
+	misuse(sites, add)
 
 	return findings
 }
@@ -104,12 +107,32 @@ func emptyAndDynamicName(sites []extract.CallSite, add adder) {
 		if s.Kind != "event" && s.Kind != "screen" {
 			continue
 		}
+		if s.Dynamic && s.Unread != "" {
+			msg := s.Unread
+			if s.Fix != "" {
+				msg += ": " + s.Fix
+			}
+			add("dynamic-name", s, "%s name isn't known: %s", s.Kind, msg)
+			continue
+		}
 		if s.Dynamic {
 			add("dynamic-name", s, "%s name is computed at runtime, so the CLI can't list it (events list shows it as unresolved); the dashboard learns it only once it is sent", s.Kind)
 			continue
 		}
 		if s.Name == "" {
 			add("empty-event-name", s, "%s name is empty", s.Kind)
+		}
+	}
+}
+
+// misuse reports calls the SDK doesn't take the way they're written.
+func misuse(sites []extract.CallSite, add adder) {
+	for _, s := range sites {
+		if s.Kind == "misuse" {
+			add("unknown-sdk-method", s, "%s is another platform's method: on %s it is %s", s.Via, s.Platform, s.Fix)
+		}
+		if s.PropsMisplaced {
+			add("event-properties-position", s, "the properties are passed second, where the SDK takes the campaign ID: pass them third, trackEvent(name, undefined, { ... })")
 		}
 	}
 }
@@ -152,6 +175,9 @@ func propertyTypeConflict(sites []extract.CallSite, add adder) {
 			continue
 		}
 		for prop, t := range s.Properties {
+			if t == extract.PropDynamic {
+				continue // unknown, not different
+			}
 			k := key{s.Name, prop}
 			if prev, ok := seenType[k]; ok {
 				if prev != t && !reported[k] {

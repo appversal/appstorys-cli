@@ -1,6 +1,7 @@
 package dart
 
 import (
+	"slices"
 	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -32,6 +33,18 @@ func Extract(tree *sitter.Tree, src []byte) []extract.CallExpr {
 		}
 	}
 	walk(tree.RootNode())
+	// import '...' as sdk: sdk.AppStorys is AppStorys.
+	var prefixes []string
+	for _, d := range Directives(tree, src) {
+		if m := importPrefix.FindStringSubmatch(d.rest); m != nil {
+			prefixes = append(prefixes, m[1])
+		}
+	}
+	for i, c := range calls {
+		if len(c.Parts) > 2 && c.Parts[1] == "AppStorys" && slices.Contains(prefixes, c.Parts[0]) {
+			calls[i].Parts = c.Parts[1:]
+		}
+	}
 	return calls
 }
 

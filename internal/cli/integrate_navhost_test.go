@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/appversal/appstorys-cli/internal/project"
@@ -32,6 +33,9 @@ func TestPlanIntegrateAndroidNavHost(t *testing.T) {
 				t.Errorf("overlay-host suggestion Anchor = %q, want AppNavHost", s.Anchor)
 			}
 		case "screen":
+			if strings.HasPrefix(s.Anchor, "import-") {
+				continue // the SDK import the calls need
+			}
 			screens++
 			screenNames = append(screenNames, s.Anchor)
 		default:

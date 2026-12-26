@@ -1,87 +1,74 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/appversal/appstorys-cli/internal/extract"
 	"github.com/appversal/appstorys-cli/internal/lang/ts"
 	"github.com/appversal/appstorys-cli/internal/suggest"
 )
 
-// planIntegrateReactNative proposes wrapping an untracked navigator
-// screen's returned JSX in <AppStorys.Screen name="...">, which — per
-// the spec's RN row — both tracks the screen and provides its overlay
-// host in one wrapper; no separate overlay-host suggestion is needed
-// the way Android needs one.
+// planIntegrateReactNative proposes wrapping what each untracked screen returns
+// in <AppStorys.Screen name="...">, which both tracks the screen and hosts its
+// overlays, and importing the SDK where a wrapped file lacks it.
 //
-// A wrap is two insertions (the opening and closing tag), which the
-// Suggestion/patch model represents as two Suggestion values sharing
-// one ID rather than extending that model for one platform's needs —
-// filterSuggestions and the report/diff output already treat
-// same-ID suggestions as one logical, always-apply-together unit.
-//
-// Only routes whose component has a simple, single-JSX-expression
-// return (ts.Components' ReturnJSXStart/End) are wrapped — a
-// conditional return, multiple returns, or a fragment isn't safe to
-// wrap blindly, so those are left to doctor's report instead.
+// One wrap is several insertions (an opening and closing tag for each return),
+// sharing one ID so they're shown and applied together. The import has its own
+// ID, since two screens in a file share it; withSetup adds it when only
+// one screen is applied. A screen that can't be wrapped safely is left to
+// doctor, which says why (wrapProblem).
 func planIntegrateReactNative(app *App, sites []extract.CallSite) ([]suggest.Suggestion, error) {
 	inv, err := reactNativeInventory(app)
 	if err != nil {
 		return nil, err
 	}
+	defer inv.close()
 
+	names := inv.namesByComponent()
+	planned := map[string]bool{}
+	imported := map[string]bool{}
 	var suggestions []suggest.Suggestion
-	for _, route := range inv.Routes {
-		var comp *ts.ComponentInfo
-		for i := range inv.Components {
-			if inv.Components[i].Name == route.ComponentName {
-				comp = &inv.Components[i]
-				break
+	for _, s := range inv.Screens {
+		if wrapProblem(s, names) != "" || planned[s.compKey()] || len(inv.Index.screenSites(sites, *s.Comp, "screen")) > 0 {
+			continue
+		}
+		planned[s.compKey()] = true
+		m := s.Comp.Mod
+		if !imported[m.File] {
+			imported[m.File] = true
+			if ins, present := m.NamedImport(reactNativePackage, "AppStorys"); !present {
+				suggestions = append(suggestions, suggest.Suggestion{
+					ID: suggest.StableID("screen", m.File, rnImportAnchor), Kind: "screen", File: m.File,
+					InsertAt: ins.At, Snippet: ins.Text, Anchor: rnImportAnchor,
+					Reason: "Import the AppStorys SDK, which the screen wrapper needs", Confidence: 0.9,
+				})
 			}
 		}
-		if comp == nil {
-			continue // doctor already reports this as heuristic-missing
+		comp := s.Comp.Name
+		if comp == "" {
+			comp = s.Name
 		}
-		if fileHasKind(sites, comp.File, "screen") {
-			continue // already tracked
+		id := suggest.StableID("screen", m.File, "wrap-screen-"+comp+"-"+s.Name)
+		reason := fmt.Sprintf("Wrap what %s returns in <AppStorys.Screen name=%q>, which also tracks the screen", comp, s.Name)
+		for _, e := range ts.WrapReturns(ts.RenderFunc(s.Comp.Node, m.Src), m.Src, "<AppStorys.Screen name="+jsxString(s.Name)+">", "</AppStorys.Screen>") {
+			suggestions = append(suggestions, suggest.Suggestion{
+				ID: id, Kind: "screen", File: m.File, Line: s.Comp.line(), InsertAt: e.At, Snippet: e.Text,
+				Anchor: comp, Reason: reason, Confidence: 0.9, Requires: []string{"confirm screen name"},
+			})
 		}
-		if comp.ReturnJSXStart == 0 && comp.ReturnJSXEnd == 0 {
-			continue // return shape too complex to safely wrap
-		}
-
-		screenName := route.RouteName
-		if screenName == "" {
-			screenName = route.ComponentName
-		}
-
-		id := suggest.StableID("screen", comp.File, "wrap-screen-"+route.ComponentName)
-		reason := fmt.Sprintf("Wrap %s's returned JSX in <AppStorys.Screen name=%q>, which also tracks the screen",
-			route.ComponentName, screenName)
-
-		suggestions = append(suggestions,
-			suggest.Suggestion{
-				ID:         id,
-				Kind:       "screen",
-				File:       comp.File,
-				InsertAt:   comp.ReturnJSXStart,
-				Snippet:    fmt.Sprintf("<AppStorys.Screen name=%q>\n", screenName),
-				Anchor:     route.ComponentName,
-				Reason:     reason,
-				Confidence: 0.9,
-				Requires:   []string{"confirm screen name"},
-			},
-			suggest.Suggestion{
-				ID:         id,
-				Kind:       "screen",
-				File:       comp.File,
-				InsertAt:   comp.ReturnJSXEnd,
-				Snippet:    "\n</AppStorys.Screen>",
-				Anchor:     route.ComponentName,
-				Reason:     reason,
-				Confidence: 0.9,
-				Requires:   []string{"confirm screen name"},
-			},
-		)
 	}
 	return suggestions, nil
+}
+
+const rnImportAnchor = "import-" + reactNativePackage
+
+// jsxString is s as a JSX attribute value.
+func jsxString(s string) string {
+	if !strings.ContainsAny(s, "\"&\\\n") {
+		return `"` + s + `"`
+	}
+	b, _ := json.Marshal(s)
+	return "{" + string(b) + "}"
 }

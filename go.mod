@@ -22,7 +22,7 @@ require (
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/mattn/go-pointer v0.0.1 // indirect
 	github.com/spf13/pflag v1.0.9 // indirect
-	github.com/tree-sitter/tree-sitter-dart v0.0.0-20260707040301-be07cf7118d3
+	github.com/tree-sitter/tree-sitter-dart v0.0.0-20261018035034-0038280b774b
 )
 
-replace github.com/tree-sitter/tree-sitter-dart => github.com/UserNobody14/tree-sitter-dart v0.0.0-20260707040301-be07cf7118d3
+replace github.com/tree-sitter/tree-sitter-dart => github.com/UserNobody14/tree-sitter-dart v0.0.0-20261018035034-0038280b774b

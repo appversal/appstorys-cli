@@ -1,0 +1,291 @@
+diff --git a/src/components/split-screen/SplitScreen.tsx b/src/components/split-screen/SplitScreen.tsx
+new file mode 100644
+index 0000000..8fc7721
+--- /dev/null
++++ b/src/components/split-screen/SplitScreen.tsx
+@@ -0,0 +1,29 @@
++import React, {PropsWithChildren} from 'react';
++import {useWindowDimensions, View} from 'react-native';
++import {StyleSheet} from '@atb/theme';
++
++const MAX_WIDTH = 720;
++
++export const SplitScreen = ({children}: PropsWithChildren<{}>) => {
++  const styles = useStyles();
++  const {width} = useWindowDimensions();
++
++  return (
++    <View style={styles.outer}>
++      <View style={[styles.column, {width: Math.min(width, MAX_WIDTH)}]}>
++        {children}
++      </View>
++    </View>
++  );
++};
++
++const useStyles = StyleSheet.createThemeHook((theme) => ({
++  outer: {
++    flex: 1,
++    alignItems: 'center',
++    backgroundColor: theme.color.background.neutral[2].background,
++  },
++  column: {
++    flex: 1,
++  },
++}));
+diff --git a/src/components/split-screen/index.ts b/src/components/split-screen/index.ts
+new file mode 100644
+index 0000000..9d9ad8d
+--- /dev/null
++++ b/src/components/split-screen/index.ts
+@@ -0,0 +1 @@
++export {SplitScreen} from './SplitScreen';
+diff --git a/src/index.tsx b/src/index.tsx
+index 00afba8..1dd6f45 100644
+--- a/src/index.tsx
++++ b/src/index.tsx
+@@ -42,6 +42,7 @@ import {FeatureTogglesContextProvider} from '@atb/modules/feature-toggles';
+ import {configureReanimatedLogger} from 'react-native-reanimated';
+ import {BottomSheetModalProvider} from '@gorhom/bottom-sheet';
+ import {BottomSheetContextProvider} from './components/bottom-sheet/BottomSheetContext';
++import {SplitScreen} from './components/split-screen';
+ import {EventStreamContextProvider} from './modules/event-stream/EventStreamContext';
+ import {StoredTripPatternsContextProvider} from '@atb/modules/store-trip-patterns';
+ 
+@@ -116,7 +117,9 @@ export const App = () => {
+                                                             <BottomSheetModalProvider>
+                                                               <BottomSheetContextProvider>
+                                                                 <OnboardingContextProvider>
+-                                                                  <RootStack />
++                                                                  <SplitScreen>
++                                                                    <RootStack />
++                                                                  </SplitScreen>
+                                                                 </OnboardingContextProvider>
+                                                               </BottomSheetContextProvider>
+                                                             </BottomSheetModalProvider>
+diff --git a/src/modules/diagnostics/index.ts b/src/modules/diagnostics/index.ts
+index 16d407e..e7b2c95 100644
+--- a/src/modules/diagnostics/index.ts
++++ b/src/modules/diagnostics/index.ts
+@@ -1,3 +1,4 @@
+ export {configureAndStartBugsnag} from './bugsnagConfig';
+ export {trackNavigation} from './trackNavigation';
+ export {trackAppState} from './trackAppState';
++export {enqueue} from './outbox';
+diff --git a/src/modules/diagnostics/outbox.ts b/src/modules/diagnostics/outbox.ts
+new file mode 100644
+index 0000000..f4d3f77
+--- /dev/null
++++ b/src/modules/diagnostics/outbox.ts
+@@ -0,0 +1,26 @@
++import {AppState} from 'react-native';
++import {client} from '@atb/api';
++
++type Entry = {action: string; at: string; details?: Record<string, unknown>};
++
++const MAX_WAITING = 20;
++let waiting: Entry[] = [];
++
++export function enqueue(action: string, details?: Record<string, unknown>) {
++  waiting.push({action, at: new Date().toISOString(), details});
++  if (waiting.length >= MAX_WAITING) flush();
++}
++
++function flush() {
++  if (!waiting.length) return;
++  const entries = waiting;
++  waiting = [];
++  client.post('/statistics/v1/actions', {entries}).catch(() => {
++    // Tried again together with the next ones
++    waiting = [...entries, ...waiting].slice(0, MAX_WAITING - 1);
++  });
++}
++
++AppState.addEventListener('change', (status) => {
++  if (status !== 'active') flush();
++});
+diff --git a/src/modules/favorites/FavoritesContext.tsx b/src/modules/favorites/FavoritesContext.tsx
+index f48e2d7..65b8dc0 100644
+--- a/src/modules/favorites/FavoritesContext.tsx
++++ b/src/modules/favorites/FavoritesContext.tsx
+@@ -16,6 +16,7 @@ import {
+   UserFavorites,
+ } from './types';
+ import {refreshWidgets} from '@atb/modules/native-bridges';
++import {enqueue} from '@atb/modules/diagnostics';
+ import {destinationDisplaysAreEqual} from '@atb/utils/destination-displays-are-equal';
+ import {
+   ItemWithDestinationDisplayMigrationPairType,
+@@ -139,11 +140,13 @@ export const FavoritesContextProvider = ({children}: Props) => {
+       }
+       const favoritesUpdated = await departures.addFavorite(favoriteDeparture);
+       setFavoriteDeparturesState(favoritesUpdated);
++      enqueue('favorite_departure_added', {lineId: favoriteDeparture.lineId});
+       refreshWidgets();
+     },
+     async removeFavoriteDeparture(id: string) {
+       const favorites = await departures.removeFavorite(id);
+       setFavoriteDeparturesState(favorites);
++      enqueue('favorite_departure_removed');
+       refreshWidgets();
+     },
+     async setFavoriteDepartures(favorites: UserFavoriteDepartures) {
+diff --git a/src/modules/travel-diary/TravelDiaryInvitation.tsx b/src/modules/travel-diary/TravelDiaryInvitation.tsx
+new file mode 100644
+index 0000000..8acb1df
+--- /dev/null
++++ b/src/modules/travel-diary/TravelDiaryInvitation.tsx
+@@ -0,0 +1,90 @@
++import React, {useCallback, useEffect, useState} from 'react';
++import {Modal, View} from 'react-native';
++import {ScrollView} from 'react-native-gesture-handler';
++import {Button} from '@atb/components/button';
++import {ThemeText} from '@atb/components/text';
++import {storage} from '@atb/modules/storage';
++import {StyleSheet, Theme, useThemeContext} from '@atb/theme';
++import {translation as _, useTranslation} from '@atb/translations';
++import {openUrl} from '@atb/utils/open-url';
++
++const ANSWERED_KEY = '@ATB_travel_diary_answered';
++const DIARY_URL = 'https://www.atb.no/reisedagbok';
++
++const texts = {
++  title: _('Bli med i reisedagboka', 'Join the travel diary'),
++  body: _(
++    'Fortell oss hvordan du reiser i to uker, og bli med å forme rutene.',
++    'Tell us how you travel for two weeks, and help shape the routes.',
++  ),
++  join: _('Bli med', 'Join'),
++  later: _('Ikke nå', 'Not now'),
++};
++
++const getThemeColor = (theme: Theme) => theme.color.background.accent[0];
++
++/**
++ * Isn't shown again once it's answered.
++ */
++export const TravelDiaryInvitation = () => {
++  const {t} = useTranslation();
++  const styles = useStyles();
++  const {theme} = useThemeContext();
++  const [isOpen, setIsOpen] = useState(false);
++
++  useEffect(() => {
++    storage.get(ANSWERED_KEY).then((answered) => setIsOpen(!answered));
++  }, []);
++
++  const answer = useCallback((join: boolean) => {
++    storage.set(ANSWERED_KEY, String(join));
++    setIsOpen(false);
++    if (join) openUrl(DIARY_URL);
++  }, []);
++
++  return (
++    <Modal
++      visible={isOpen}
++      animationType="slide"
++      onRequestClose={() => answer(false)}
++    >
++      <View style={styles.container}>
++        <ScrollView contentContainerStyle={styles.content}>
++          <ThemeText typography="heading__xl" color={getThemeColor(theme)}>
++            {t(texts.title)}
++          </ThemeText>
++          <ThemeText color={getThemeColor(theme)}>{t(texts.body)}</ThemeText>
++        </ScrollView>
++        <Button
++          surfaceColor="accent"
++          expanded={true}
++          text={t(texts.join)}
++          onPress={() => answer(true)}
++        />
++        <Button
++          expanded={true}
++          mode="secondary"
++          surfaceColor="accent"
++          text={t(texts.later)}
++          onPress={() => answer(false)}
++        />
++      </View>
++    </Modal>
++  );
++};
++
++const useStyles = StyleSheet.createThemeHook((theme, {top, bottom}) => ({
++  container: {
++    flex: 1,
++    backgroundColor: getThemeColor(theme).background,
++    paddingTop: top,
++    paddingBottom: bottom,
++    paddingHorizontal: theme.spacing.medium,
++    rowGap: theme.spacing.small,
++  },
++  content: {
++    flexGrow: 1,
++    justifyContent: 'center',
++    rowGap: theme.spacing.medium,
++  },
++}));
+diff --git a/src/modules/travel-diary/index.ts b/src/modules/travel-diary/index.ts
+new file mode 100644
+index 0000000..bad7619
+--- /dev/null
++++ b/src/modules/travel-diary/index.ts
+@@ -0,0 +1 @@
++export {TravelDiaryInvitation} from './TravelDiaryInvitation';
+diff --git a/src/stacks-hierarchy/RootStack.tsx b/src/stacks-hierarchy/RootStack.tsx
+index 8c19d1c..9fe7516 100644
+--- a/src/stacks-hierarchy/RootStack.tsx
++++ b/src/stacks-hierarchy/RootStack.tsx
+@@ -80,6 +80,7 @@ import {Root_ShmoHelpScreen} from './Root_ShmoHelp/Root_ShmoHelpScreen';
+ import {Root_ShmoPricingDetailsScreen} from './Root_ShmoPricingDetailsScreen';
+ import {useGlobalEventStreamListeners} from '@atb/modules/event-stream';
+ import {useDeepLinks} from '@atb/modules/deep-links';
++import {TravelDiaryInvitation} from '@atb/modules/travel-diary';
+ 
+ const Stack = createStackNavigator<RootStackParamList>();
+ 
+@@ -350,6 +351,7 @@ export const RootStack = () => {
+               />
+             </Stack.Navigator>
+           </AnalyticsContextProvider>
++          <TravelDiaryInvitation />
+         </NavigationContainer>
+       </LoadingScreenBoundary>
+     </>
+diff --git a/src/stacks-hierarchy/Root_TabNavigatorStack/TabNav_ProfileStack/Profile_FareContractsScreen.tsx b/src/stacks-hierarchy/Root_TabNavigatorStack/TabNav_ProfileStack/Profile_FareContractsScreen.tsx
+index dc40668..87e54b1 100644
+--- a/src/stacks-hierarchy/Root_TabNavigatorStack/TabNav_ProfileStack/Profile_FareContractsScreen.tsx
++++ b/src/stacks-hierarchy/Root_TabNavigatorStack/TabNav_ProfileStack/Profile_FareContractsScreen.tsx
+@@ -15,6 +15,7 @@ import {useNestedProfileScreenParams} from '@atb/utils/use-nested-profile-screen
+ import {ProfileScreenProps} from './navigation-types';
+ import type {PurchaseSelectionType} from '@atb/modules/purchase-selection';
+ import {useScrollBorder} from '@atb/utils/use-scroll-border';
++import {getPosition, trackPosition} from '@atb/utils/scroll-position';
+ import {PreReservationCard} from '@atb/modules/fare-contracts';
+ 
+ type Props = ProfileScreenProps<'Profile_FareContractsScreen'>;
+@@ -222,6 +223,10 @@ export const Profile_FareContractsScreen = ({navigation}: Props) => {
+       <ScrollView
+         contentContainerStyle={styles.contentContainer}
+         onScroll={onScroll}
++        contentOffset={{x: 0, y: getPosition('fare-contracts')}}
++        onMomentumScrollEnd={(e) =>
++          trackPosition('fare-contracts', e.nativeEvent.contentOffset.y)
++        }
+         scrollEventThrottle={16}
+       >
+         <ThemeText typography="heading__2xl">PreReservation</ThemeText>
+diff --git a/src/utils/scroll-position.ts b/src/utils/scroll-position.ts
+new file mode 100644
+index 0000000..c12e8e3
+--- /dev/null
++++ b/src/utils/scroll-position.ts
+@@ -0,0 +1,7 @@
++const positions: Record<string, number> = {};
++
++export const trackPosition = (page: string, y: number) => {
++  positions[page] = Math.max(0, y);
++};
++
++export const getPosition = (page: string) => positions[page] ?? 0;

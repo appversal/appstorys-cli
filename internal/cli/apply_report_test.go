@@ -111,3 +111,24 @@ func TestChooseSchemeIsDeterministic(t *testing.T) {
 		t.Errorf("chooseScheme() = %q / %q, want Alpha in both orders", a, b)
 	}
 }
+
+// gitCommitAll commits what a test's command wrote, so the next --apply runs.
+func gitCommitAll(t *testing.T, root string) {
+	t.Helper()
+	cmd := exec.Command("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "next")
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v\n%s", err, out)
+	}
+}
+
+// gitCommitNew is gitCommitAll, with the files the command created.
+func gitCommitNew(t *testing.T, root string) {
+	t.Helper()
+	cmd := exec.Command("git", "add", "-A")
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v\n%s", err, out)
+	}
+	gitCommitAll(t, root)
+}

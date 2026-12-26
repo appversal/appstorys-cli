@@ -149,7 +149,8 @@ type SuperCall struct {
 }
 
 // SuperCalls returns every constructor in the file that calls its superclass
-// constructor with arguments, for following names that subclasses pass up.
+// constructor with arguments, including a primary constructor's `this :
+// super(...)` part, for following names that subclasses pass up.
 func SuperCalls(tree *sitter.Tree, src []byte) []SuperCall {
 	var out []SuperCall
 	for _, c := range namedChildren(tree.RootNode()) {
@@ -167,7 +168,8 @@ func SuperCalls(tree *sitter.Tree, src []byte) []SuperCall {
 			continue
 		}
 		for _, d := range namedChildren(body) {
-			if d.Kind() != "declaration" {
+			// A constructor with a { } body is a method_signature.
+			if d.Kind() != "declaration" && d.Kind() != "method_signature" {
 				continue
 			}
 			sig := findChildKind(d, "constructor_signature")
@@ -175,6 +177,11 @@ func SuperCalls(tree *sitter.Tree, src []byte) []SuperCall {
 				sig = findChildKind(d, "constant_constructor_signature")
 			}
 			inits := findChildKind(d, "initializers")
+			if part := findChildKind(d, "primary_constructor_body_signature"); part != nil {
+				// `this : super(...)`: the parameters are in the class header.
+				sig = findChildKind(c, "primary_constructor")
+				inits = findChildKind(part, "initializers")
+			}
 			if sig == nil || inits == nil {
 				continue
 			}

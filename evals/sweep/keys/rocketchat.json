@@ -1,0 +1,94 @@
+{
+  "misses": [
+    {
+      "id": "log-event",
+      "kind": "event",
+      "file": "app/lib/methods/helpers/log/index.ts",
+      "symbol": "logEvent",
+      "accept": [
+        "edit"
+      ],
+      "planted": false,
+      "how": "sweep",
+      "find": "The sweep lists it as event-helper: 207 calls send their events to Firebase through it."
+    },
+    {
+      "id": "usage",
+      "kind": "event",
+      "file": "app/lib/methods/helpers/usage.ts",
+      "symbol": "trackUsageEvent",
+      "accept": [
+        "edit"
+      ],
+      "planted": true,
+      "how": "sweep",
+      "find": "The sweep lists it as event-helper by its name. It posts to the workspace's own statistics endpoint; one AppStorys.trackEvent in it gets its three callers.",
+      "files": [
+        "app/views/DirectoryView/index.tsx",
+        "app/views/StatusView/index.tsx",
+        "app/views/CreateDiscussionView/index.tsx"
+      ],
+      "events": [
+        "directory_opened_item",
+        "status_changed",
+        "discussion_created"
+      ]
+    },
+    {
+      "id": "maintenance",
+      "kind": "screen",
+      "file": "app/views/MaintenanceView.tsx",
+      "symbol": "MaintenanceView",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "planted": true,
+      "how": "search",
+      "find": "Read what AppContainer returns before the navigator, or look for views without a route: this one takes the app's place while the workspace is down. Its name ends in View, which the sweep doesn't look for."
+    }
+  ],
+  "decoys": [
+    {
+      "file": "app/containers/PrivacyScreen.tsx",
+      "symbol": "PrivacyScreen",
+      "how": "sweep",
+      "why": "An empty cover while the app is in the background; nobody uses it."
+    },
+    {
+      "file": "app/lib/methods/helpers/scrollPosition.ts",
+      "symbol": "trackScrollEvent",
+      "how": "sweep",
+      "why": "Keeps a list's scroll offset in memory; nothing is sent."
+    }
+  ],
+  "also_real": [
+    {
+      "id": "ScreenLockedView",
+      "kind": "screen",
+      "file": "app/views/ScreenLockedView.tsx",
+      "symbol": "ScreenLockedView",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "A full-screen modal over the app while it is locked."
+    },
+    {
+      "id": "ChangePasscodeView",
+      "kind": "screen",
+      "file": "app/views/ChangePasscodeView.tsx",
+      "symbol": "ChangePasscodeView",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "A full-screen modal beside the navigator."
+    }
+  ],
+  "names": {
+    "MaintenanceView": "MaintenanceView",
+    "ScreenLockedView": "ScreenLockedView",
+    "ChangePasscodeView": "ChangePasscodeView"
+  }
+}

@@ -38,7 +38,7 @@ func planFor(t *testing.T, root string) []suggestionSummary {
 	if err != nil {
 		t.Fatalf("allKotlinClasses() error = %v", err)
 	}
-	suggestions, err := planInitAndroid(app, sites, classes)
+	suggestions, _, err := planInitAndroid(app, sites, classes, false)
 	if err != nil {
 		t.Fatalf("planInitAndroid() error = %v", err)
 	}
@@ -86,11 +86,13 @@ func TestPlanInitAndroidNoApplicationClass(t *testing.T) {
 
 func TestPlanInitAndroidMissingCallOnly(t *testing.T) {
 	got := planFor(t, "../../testdata/fixtures/android/init-missing-call")
-	if len(got) != 1 {
-		t.Fatalf("planInitAndroid() = %+v, want 1 suggestion (just the init call)", got)
+	if len(got) != 2 {
+		t.Fatalf("planInitAndroid() = %+v, want 2 suggestions (the init call and its import)", got)
 	}
-	if got[0].File != "app/src/main/java/com/example/hascall/App.kt" {
-		t.Errorf("suggestions[0].File = %q, want the existing App.kt", got[0].File)
+	for _, s := range got {
+		if s.File != "app/src/main/java/com/example/hascall/App.kt" {
+			t.Errorf("File = %q, want the existing App.kt", s.File)
+		}
 	}
 }
 

@@ -8,6 +8,7 @@ package symbols
 type Map struct {
 	Platform           string   `yaml:"platform"`
 	SDKVersion         string   `yaml:"sdk_version"`
+	AlsoSupported      []string `yaml:"also_supported"`
 	Import             string   `yaml:"import"`
 	Receivers          []string `yaml:"receivers"`
 	Symbols            []Symbol `yaml:"symbols"`
@@ -32,4 +33,7 @@ type Symbol struct {
 type ArgRef struct {
 	Positional *int   `yaml:"positional,omitempty"`
 	Named      string `yaml:"named,omitempty"`
+	// Path is where the value is in the argument, when that's an object
+	// (`meta.event`). React Native only, from the config's wrappers.
+	Path string `yaml:"-"`
 }

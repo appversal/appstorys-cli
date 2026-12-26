@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 
@@ -34,9 +35,15 @@ func newScanCmd() *cobra.Command {
 				return &CLIError{Code: ExitUsageOrConfig, Err: err}
 			}
 
-			sites, _, err := scanProject(app, restrict)
+			sites, _, err := scanProjectWith(app, restrict, scanWithKeys)
 			if err != nil {
 				return err
+			}
+			keys := 0
+			if !slices.Contains(kinds, widgetKey) {
+				all := len(sites)
+				sites = slices.DeleteFunc(sites, func(s extract.CallSite) bool { return s.Kind == widgetKey })
+				keys = all - len(sites)
 			}
 			sites = filterSites(sites, kinds, name)
 			sortSites(sites, groupBy)
@@ -49,7 +56,13 @@ func newScanCmd() *cobra.Command {
 			case "md":
 				return output.WriteMarkdownTable(app.Out, scanHeaders, scanRows(sites))
 			case "table", "":
-				return output.WriteTable(app.Out, scanHeaders, scanRows(sites))
+				if err := output.WriteTable(app.Out, scanHeaders, scanRows(sites)); err != nil {
+					return err
+				}
+				if keys > 0 && (len(kinds) == 0 || slices.Contains(kinds, "tag")) {
+					fmt.Fprintf(app.Out, "\n%d ValueKey<String> widget key(s) aren't listed. A Flutter campaign can target any of them, but most are the app's own: --kind widget-key shows them.\n", keys)
+				}
+				return nil
 			default:
 				return &CLIError{Code: ExitUsageOrConfig, Err: fmt.Errorf("unknown --format %q", format)}
 			}
@@ -57,7 +70,7 @@ func newScanCmd() *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&format, "format", "table", "output format: table|json|sarif|md")
-	cmd.Flags().StringSliceVar(&kinds, "kind", nil, "filter to these call-site kinds (init,screen,event,overlay-host,placement,tag)")
+	cmd.Flags().StringSliceVar(&kinds, "kind", nil, "filter to these call-site kinds (init,screen,event,overlay-host,placement,tag, and widget-key: Flutter's ValueKey<String> keys, left out otherwise)")
 	cmd.Flags().StringVar(&name, "name", "", "filter to call sites whose name contains this substring")
 	cmd.Flags().StringSliceVar(&platform, "platform", nil, "restrict detection to these platforms")
 	cmd.Flags().StringVar(&groupBy, "group-by", "file", "sort order: name|file")

@@ -23,6 +23,7 @@ type buildResult struct {
 	Errors  []string // the distinct compiler errors, at most maxBuildErrors
 	Log     string   // where the full output was written
 	Skipped string   // why no build ran
+	derived string   // xcodebuild's output folder
 }
 
 const maxBuildErrors = 10
@@ -30,7 +31,7 @@ const maxBuildErrors = 10
 // buildIOSApp compiles the app for the iOS Simulator with xcodebuild, so the
 // report can say whether what the CLI wrote compiles — the one check static
 // analysis cannot make. It needs macOS and Xcode; elsewhere it says so. It
-// does not sign, and it keeps its derived data in the user cache directory so
+// keeps its derived data in the user cache directory so
 // a second run is incremental.
 func buildIOSApp(root string) buildResult {
 	if runtime.GOOS != "darwin" {
@@ -42,6 +43,9 @@ func buildIOSApp(root string) buildResult {
 	// The project init wires the key into, so "Build passed" is about the
 	// project that was changed.
 	primary, _, ok := iosPrimaryProject(root)
+	if !ok && project.XcodeGenManifest(root) != "" {
+		return buildResult{Skipped: "there is no Xcode project yet: " + xcodeGenGenerate}
+	}
 	if !ok {
 		return buildResult{Skipped: "no Xcode project with an application target to build"}
 	}
@@ -69,24 +73,20 @@ func buildIOSApp(root string) buildResult {
 	sum := sha256.Sum256([]byte(abs))
 	derived := filepath.Join(cache, "appstorys-cli", "DerivedData", hex.EncodeToString(sum[:6]))
 
-	args := append(append([]string{}, container...),
-		"-scheme", scheme,
-		"-destination", "generic/platform=iOS Simulator",
-		"-derivedDataPath", derived,
-		"CODE_SIGNING_ALLOWED=NO",
-		"build")
+	args := simulatorBuildArgs(container, scheme, derived)
 	cmd := exec.Command("xcodebuild", args...)
 	cmd.Dir = root
 	out, runErr := cmd.CombinedOutput()
 
+	text := hideKey(string(out))
+
 	log := filepath.Join(derived, "appstorys-cli-build.log")
 	if err := os.MkdirAll(derived, 0o755); err == nil {
-		_ = os.WriteFile(log, out, 0o644)
+		_ = os.WriteFile(log, []byte(text), 0o644)
 	} else {
 		log = ""
 	}
-	res := buildResult{Scheme: scheme, Log: log}
-	text := string(out)
+	res := buildResult{Scheme: scheme, Log: log, derived: derived}
 	res.OK = runErr == nil && strings.Contains(text, "** BUILD SUCCEEDED **")
 	if !res.OK {
 		res.Errors = buildErrors(text, root)
@@ -95,6 +95,22 @@ func buildIOSApp(root string) buildResult {
 		}
 	}
 	return res
+}
+
+// simulatorBuildArgs are xcodebuild's arguments for a simulator build. It is
+// signed ad hoc, which needs no certificate, team or profile: an app that isn't
+// signed at all has no keychain access, and the SDK fails when it launches
+// although the build passed.
+func simulatorBuildArgs(container []string, scheme, derived string) []string {
+	return append(append([]string{}, container...),
+		"-scheme", scheme,
+		"-destination", "generic/platform=iOS Simulator",
+		"-derivedDataPath", derived,
+		"CODE_SIGN_IDENTITY=-",
+		"CODE_SIGN_STYLE=Manual",
+		"DEVELOPMENT_TEAM=",
+		"PROVISIONING_PROFILE_SPECIFIER=",
+		"build")
 }
 
 // pickScheme chooses the scheme to build: the one named like the app target
