@@ -256,6 +256,21 @@ func TestLinkThenPush(t *testing.T) {
 	}
 }
 
+// A config link can't edit is found before the login, not after it.
+func TestLinkChecksTheConfigFirst(t *testing.T) {
+	b := newFakeBackend(t)
+	dir := linkedFixture(t, "flutter/routes-app", b)
+	cfg := "{api: {url: " + b.URL + ", auth_url: " + b.URL + ", client_id: cli-client}}\n"
+	if err := os.WriteFile(filepath.Join(dir, ".appstorys-cli.yaml"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, err := run(t, "--root", dir, "link")
+	wantExit(t, err, ExitUsageOrConfig)
+	if strings.Contains(stderr, "ABCD-EFGH") || !strings.Contains(err.Error(), "run the command again") {
+		t.Errorf("err = %v, stderr:\n%s", err, stderr)
+	}
+}
+
 func TestPushRefusesAnotherAccountsApp(t *testing.T) {
 	b := newFakeBackend(t)
 	dir := linkedFixture(t, "flutter/routes-app", b)

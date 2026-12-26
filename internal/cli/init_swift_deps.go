@@ -5,8 +5,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/appversal/appstorys-cli/internal/project"
@@ -37,6 +39,10 @@ type swiftDepsPlan struct {
 	// XcodeProject is true when an .xcodeproj exists, which decides whether the
 	// manual step is the Xcode one or a Package.swift edit.
 	XcodeProject bool
+	// Tuist is true when Tuist generates the Xcode project from manifests.
+	Tuist bool
+	// XcodeGen is true when XcodeGen generates it from project.yml.
+	XcodeGen bool
 	// Version is the SDK version the CLI supports, so callers that print a step
 	// do not read the symbol map a second time.
 	Version string
@@ -77,6 +83,16 @@ func planInitSwiftDependency(app *App) (swiftDepsPlan, error) {
 	}
 	plan.Version = m.SDKVersion
 
+	if project.TuistManifest(app.Root) != "" {
+		// Tuist writes the Xcode project, so an edit there would be lost.
+		plan.Tuist = true
+		plan.Manual = !tuistSDKDependency(app.Root).Found || !tuistLinksSDK(app.Root)
+		return plan, nil
+	}
+	if project.XcodeGenManifest(app.Root) != "" {
+		plan.XcodeGen = true
+		return plan, planXcodeGenDependency(app.Root, &plan)
+	}
 	plan.XcodeProject = len(rels) > 0
 	if len(rels) == 0 {
 		// Nothing to write: a bare Package.swift manifest is the developer's edit.
@@ -111,7 +127,13 @@ func planInitSwiftDependency(app *App) (swiftDepsPlan, error) {
 			plan.ManualWhy = broken
 			continue
 		}
-		if len(linkedApps) == len(appTargets) {
+		// Whether an App Clip links it says nothing of the app, unless it uses it.
+		needing, err := targetsNeedingSDK(app, rel, src, appTargets)
+		if err != nil {
+			return plan, err
+		}
+		unlinked := slices.DeleteFunc(slices.Clone(needing), func(t string) bool { return slices.Contains(linkedApps, t) })
+		if len(unlinked) == 0 {
 			// Every application target links the SDK, so the app can import it.
 			// A link from another target is not enough: an extension cannot
 			// import the SDK, and its link says nothing about the app.
@@ -127,7 +149,7 @@ func planInitSwiftDependency(app *App) (swiftDepsPlan, error) {
 			plan.Manual = true
 			plan.ManualWhy = fmt.Sprintf(
 				"%d application target(s) do not link AppStorys_iOS — add the product to them in Xcode (Frameworks, Libraries and Embedded Content)",
-				len(appTargets)-len(linkedApps))
+				len(unlinked))
 			continue
 		}
 		// Either the package is not referenced at all, or it is referenced and
@@ -146,7 +168,7 @@ func planInitSwiftDependency(app *App) (swiftDepsPlan, error) {
 			}
 			continue
 		}
-		plan.OtherAppTargets += len(appTargets) - 1
+		plan.OtherAppTargets += len(needing) - 1
 		plan.Suggestions = append(plan.Suggestions, written...)
 	}
 	return plan, nil
@@ -251,8 +273,8 @@ const (
 // not at the bundle itself; rel is the path to project.pbxproj, so its directory
 // is the bundle and the one above it is the project folder.
 func localPackage(root, rel, relativePath string) (state localPackageState, why string) {
-	projectDir := filepath.Dir(filepath.Dir(rel))
-	dir := filepath.Join(root, projectDir, relativePath)
+	projectDir := path.Dir(path.Dir(rel))
+	dir := filepath.Join(root, filepath.FromSlash(projectDir), filepath.FromSlash(relativePath))
 	if _, err := os.Stat(dir); err != nil {
 		return localMissing, fmt.Sprintf("the local package at %s, which does not exist", relativePath)
 	}

@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -73,7 +75,7 @@ func planInitFlutter(app *App, sites []extract.CallSite) ([]suggest.Suggestion, 
 		return nil, err
 	}
 
-	imp, err := flutterImportSuggestion(tree, data, file)
+	imp, err := flutterImportSuggestion(app.Root, tree, data, file)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +97,7 @@ func planInitFlutter(app *App, sites []extract.CallSite) ([]suggest.Suggestion, 
 }
 
 const (
-	flutterDepsRequires    = "add appstorys_sdk_3_0 to pubspec.yaml and enable Android core library desugaring (not yet automated)"
+	flutterDepsRequires    = "add `appstorys_sdk_3_0: %s` to pubspec.yaml (the exact version: a range can bring one this CLI doesn't know) and enable Android core library desugaring (not yet automated)"
 	flutterDesugarRequires = "enable Android core library desugaring (not yet automated)"
 )
 
@@ -114,7 +116,11 @@ func flutterInitCall(app *App) (call string, requires []string, err error) {
 	if err != nil {
 		return "", nil, err
 	}
-	deps := flutterDepsRequires
+	sm, err := symbols.LoadPlatform("flutter")
+	if err != nil {
+		return "", nil, err
+	}
+	deps := fmt.Sprintf(flutterDepsRequires, sm.SDKVersion)
 	if depends {
 		deps = flutterDesugarRequires
 	}
@@ -173,7 +179,9 @@ func flutterSDKVersion(root string) (version string, depends bool, err error) {
 // apiKeyInit reports whether version (a resolved version or a
 // constraint such as ^5.0.4-dev.3 or '>=5.0.4 <6.0.0') is 5.0.4 or later,
 // pre-releases of 5.0.4 included. A version it cannot read counts as older.
-func apiKeyInit(version string) bool {
+func apiKeyInit(version string) bool { return atLeast(version, [3]int{5, 0, 4}) }
+
+func atLeast(version string, want [3]int) bool {
 	m := regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`).FindStringSubmatch(version)
 	if m == nil {
 		return false
@@ -182,7 +190,6 @@ func apiKeyInit(version string) bool {
 	for i := range v {
 		v[i], _ = strconv.Atoi(m[i+1])
 	}
-	want := [3]int{5, 0, 4}
 	for i := range v {
 		if v[i] != want[i] {
 			return v[i] > want[i]
@@ -192,8 +199,9 @@ func apiKeyInit(version string) bool {
 }
 
 // flutterImportSuggestion imports the SDK into file when it is not imported
-// there yet. Callers set Kind and Reason to match the call that needs it.
-func flutterImportSuggestion(tree *sitter.Tree, data []byte, file string) ([]suggest.Suggestion, error) {
+// there yet, or into its library when it is a part file, which can't have
+// imports. Callers set Kind and Reason to match the call that needs it.
+func flutterImportSuggestion(root string, tree *sitter.Tree, data []byte, file string) ([]suggest.Suggestion, error) {
 	m, err := symbols.LoadPlatform("flutter")
 	if err != nil {
 		return nil, err
@@ -202,7 +210,19 @@ func flutterImportSuggestion(tree *sitter.Tree, data []byte, file string) ([]sug
 	if uri == "" {
 		return nil, nil
 	}
-	at, snippet, present := dart.LocateImport(tree, data, uri)
+	if dart.PartOf(tree) {
+		lib, err := dartLibraryOf(root, file)
+		if err != nil || lib == "" {
+			return nil, err
+		}
+		t, d, closeFn, err := parseDartFile(root, lib)
+		if err != nil {
+			return nil, err
+		}
+		defer closeFn()
+		tree, data, file = t, d, lib
+	}
+	at, snippet, present := dart.LocateImport(tree, data, uri, m.Receivers[0])
 	if present {
 		return nil, nil
 	}
@@ -214,6 +234,32 @@ func flutterImportSuggestion(tree *sitter.Tree, data []byte, file string) ([]sug
 		Anchor:     "import-" + uri,
 		Confidence: 0.9,
 	}}, nil
+}
+
+// dartLibraryOf is the file whose part directive names the part file part, or
+// "" when none does.
+func dartLibraryOf(root, part string) (string, error) {
+	files, err := parse.Walk(root, parse.WalkOptions{Include: []string{"*.dart"}})
+	if err != nil {
+		return "", fmt.Errorf("listing files: %w", err)
+	}
+	pkg, _ := pubspecName(root)
+	for _, rel := range files {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil || !bytes.Contains(data, []byte("part ")) {
+			continue
+		}
+		tree, data, closeFn, err := parseDartFile(root, rel)
+		if err != nil {
+			return "", err
+		}
+		parts := resolveDartImports(dart.Parts(tree, data), rel, pkg)
+		closeFn()
+		if slices.Contains(parts, part) {
+			return rel, nil
+		}
+	}
+	return "", nil
 }
 
 // flutterBinding matches a statement that initializes the Flutter binding:

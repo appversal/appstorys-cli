@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -204,11 +205,11 @@ func Apply(root string, edit Edit) error {
 
 // GitClean reports whether root's git working tree has no uncommitted
 // changes. --apply requires this so a bad suggestion is always
-// trivially revertable with git.
-func GitClean(root string) (bool, error) {
-	cmd := exec.Command("git", "status", "--porcelain", "--untracked-files=all")
-	cmd.Dir = root
-	out, err := cmd.Output()
+// trivially revertable with git. ignore names files, as slash-separated paths
+// from root, whose changes don't count; a rename from or to one still does.
+func GitClean(root string, ignore ...string) (bool, error) {
+	// -z gives names as they are: git quotes some otherwise.
+	out, err := git(root, "status", "--porcelain", "-z", "--untracked-files=all")
 	if err != nil {
 		// A directory that is not a git repository at all is a different
 		// situation from a dirty one, and git's own exit status says nothing
@@ -218,19 +219,36 @@ func GitClean(root string) (bool, error) {
 		}
 		return false, fmt.Errorf("patch: git status: %w", err)
 	}
-	for _, line := range strings.Split(string(out), "\n") {
-		if len(line) < 4 {
+	// Status names files from the top of the repo, which may be above root.
+	prefix, err := git(root, "rev-parse", "--show-prefix")
+	if err != nil {
+		return false, fmt.Errorf("patch: git rev-parse: %w", err)
+	}
+	ignored := map[string]bool{}
+	for _, p := range ignore {
+		ignored[path.Join(strings.TrimSuffix(string(prefix), "\n"), p)] = true
+	}
+	entries := strings.Split(string(out), "\x00")
+	for i := 0; i < len(entries); i++ {
+		if len(entries[i]) < 4 {
 			continue
 		}
-		file := line[3:]
-		if i := strings.Index(file, " -> "); i >= 0 {
-			file = file[i+len(" -> "):]
+		state, file := entries[i][:2], entries[i][3:]
+		moved := strings.ContainsAny(state, "RC")
+		if moved {
+			i++ // the next entry is where it came from
 		}
-		if !toolChurn(strings.Trim(file, `"`)) {
+		if (moved || !ignored[file]) && !toolChurn(file) {
 			return false, nil
 		}
 	}
 	return true, nil
+}
+
+func git(dir string, args ...string) ([]byte, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	return cmd.Output()
 }
 
 // toolChurn reports whether a changed path is one IDEs and Finder rewrite on

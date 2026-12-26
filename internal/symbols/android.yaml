@@ -20,7 +20,7 @@ symbols:
   - concept: event
     call: AppStorys.trackEvents
     name_arg: {named: event, positional: 1}
-    props_arg: {named: metadata}
+    props_arg: {named: metadata, positional: 2}
   - concept: overlay-host
     call: overlayElements
   - concept: placement

@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -50,6 +51,11 @@ func Load(opts LoadOptions) (*Config, error) {
 		dec.KnownFields(true)
 		if err := dec.Decode(&repoCfg); err != nil && err != io.EOF {
 			return nil, &ConfigError{Path: path, Err: err}
+		}
+		for i, w := range repoCfg.Wrappers {
+			if err := w.check(); err != nil {
+				return nil, &ConfigError{Path: path, Err: fmt.Errorf("wrappers, entry %d: %w", i+1, err)}
+			}
 		}
 		mergeConfig(&cfg, repoCfg)
 	case os.IsNotExist(err) && !required:
@@ -130,6 +136,7 @@ func mergeConfig(base *Config, repoCfg Config) {
 			*f.dst = f.src
 		}
 	}
+	base.Init.KeyConfirmed = base.Init.KeyConfirmed || repoCfg.Init.KeyConfirmed
 	if repoCfg.Integrate.MinConfidence != 0 {
 		base.Integrate.MinConfidence = repoCfg.Integrate.MinConfidence
 	}
@@ -146,6 +153,7 @@ func mergeConfig(base *Config, repoCfg Config) {
 		base.API.ClientID = repoCfg.API.ClientID
 	}
 	base.Link = repoCfg.Link
+	base.Sweep = repoCfg.Sweep
 }
 
 // applyEnv overrides the small set of fields that matter this phase from

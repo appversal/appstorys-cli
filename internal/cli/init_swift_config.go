@@ -45,7 +45,8 @@ const iosXcconfigContent = `// AppStorys SDK configuration, written by appstorys
 //
 // Paste your AppStorys API key after the = sign. The app's init call reads it
 // from the AppStorysAPIToken Info.plist key, which AppStorys-Info.plist fills
-// from this value.
+// from this value. An app with an Info.plist of its own needs that key added
+// there, with the value $(APPSTORYS_API_TOKEN).
 // If this repository is public, keep the key out of it: leave this line empty
 // here and set APPSTORYS_API_TOKEN in a file you do not commit, or in CI.
 APPSTORYS_API_TOKEN =
@@ -68,11 +69,12 @@ type swiftConfigPlan struct {
 // init.token_expr says the developer has their own wiring.
 //
 // It reads nothing that may hold the key: only project.pbxproj (on the read
-// allowlist) and whether files exist. It never opens an xcconfig or an
-// Info.plist, and never edits one the developer has.
+// allowlist), whether files exist, and whether an Info.plist has the key's entry
+// (infoPlistEntry). It never opens an xcconfig, and never edits one, or an
+// Info.plist, the developer has.
 func planInitSwiftConfig(app *App, callWritten bool) (swiftConfigPlan, error) {
 	var plan swiftConfigPlan
-	if !callWritten || app.Config.Init.TokenExpr != "" {
+	if !callWritten || app.Config.Init.TokenExpr != "" || project.IsGenerated(app.Root) {
 		return plan, nil
 	}
 	rels, err := project.XcodeprojRels(app.Root)
@@ -178,11 +180,7 @@ func planXcconfigForProject(root, rel, src string, configs []string) ([]suggest.
 			if p, ok := project.PBXFilePath(src, rel, base); ok {
 				where = p
 			}
-			step := fmt.Sprintf("the app target's %s configuration already uses %s — define `%s = <your key>` there (the CLI does not open or edit an xcconfig you have)", name, where, iosKeySetting)
-			if strings.HasPrefix(where, "Pods/") || strings.Contains(where, "/Pods/") {
-				step = fmt.Sprintf("the app target's %s configuration uses %s, which CocoaPods regenerates on every `pod install` — create your own xcconfig that `#include`s it and defines `%s = <your key>`, and make that the base configuration", name, where, iosKeySetting)
-			}
-			steps = append(steps, step)
+			steps = append(steps, ownXcconfigStep(name, where))
 			continue
 		}
 		if !refOK {
@@ -228,7 +226,9 @@ func planXcconfigForProject(root, rel, src string, configs []string) ([]suggest.
 	switch {
 	case len(ownPlists) > 0:
 		for _, p := range ownPlists {
-			steps = append(steps, fmt.Sprintf("add the key %s with the value $(%s) to %s — the CLI never edits an Info.plist you have", iosPlistKey, iosKeySetting, p))
+			if infoPlistEntry(root, rel, p) != plistHas {
+				steps = append(steps, ownPlistStep(p))
+			}
 		}
 	case !generated:
 		steps = append(steps, fmt.Sprintf("the app target neither generates an Info.plist nor names one — give it one holding %s = $(%s)", iosPlistKey, iosKeySetting))
@@ -314,4 +314,17 @@ func iosPrimaryProject(root string) (primary string, others []string, ok bool) {
 		}
 	}
 	return primary, others, primary != ""
+}
+
+// ownXcconfigStep is the step for a configuration based on an xcconfig that
+// isn't the CLI's.
+func ownXcconfigStep(configuration, where string) string {
+	if strings.HasPrefix(where, "Pods/") || strings.Contains(where, "/Pods/") {
+		return fmt.Sprintf("the app target's %s configuration uses %s, which CocoaPods regenerates on every `pod install` — create your own xcconfig that `#include`s it and defines `%s = <your key>`, and make that the base configuration", configuration, where, iosKeySetting)
+	}
+	return fmt.Sprintf("the app target's %s configuration already uses %s — define `%s = <your key>` there (the CLI does not open or edit an xcconfig you have)", configuration, where, iosKeySetting)
+}
+
+func ownPlistStep(plist string) string {
+	return fmt.Sprintf("add the key %s with the value $(%s) to %s — the CLI never edits an Info.plist you have", iosPlistKey, iosKeySetting, plist)
 }

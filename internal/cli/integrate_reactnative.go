@@ -16,7 +16,7 @@ import (
 //
 // One wrap is several insertions (an opening and closing tag for each return),
 // sharing one ID so they're shown and applied together. The import has its own
-// ID, since two screens in a file share it; withWrapperSetup adds it when only
+// ID, since two screens in a file share it; withSetup adds it when only
 // one screen is applied. A screen that can't be wrapped safely is left to
 // doctor, which says why (wrapProblem).
 func planIntegrateReactNative(app *App, sites []extract.CallSite) ([]suggest.Suggestion, error) {

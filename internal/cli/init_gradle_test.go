@@ -54,7 +54,7 @@ func TestPlanGradleAndroidApplyStaysValidKotlin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("allKotlinClasses() error = %v", err)
 	}
-	suggestions, err := planInitAndroid(app, sites, classes)
+	suggestions, _, err := planInitAndroid(app, sites, classes, false)
 	if err != nil {
 		t.Fatalf("planInitAndroid() error = %v", err)
 	}

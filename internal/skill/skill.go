@@ -59,14 +59,14 @@ type Options struct {
 
 // Render produces every file of the skill.
 func Render(opts Options) ([]File, error) {
-	type sdkVersion struct{ Platform, Version string }
+	type sdkVersion struct{ Platform, Version, Also string }
 	var versions []sdkVersion
 	for _, p := range platformOrder {
 		m, ok := opts.Symbols[p.Key]
 		if !ok {
 			return nil, fmt.Errorf("skill: no symbol map for platform %q", p.Key)
 		}
-		versions = append(versions, sdkVersion{p.Key, m.SDKVersion})
+		versions = append(versions, sdkVersion{p.Key, m.SDKVersion, strings.Join(m.AlsoSupported, ", ")})
 	}
 
 	raw, err := content.ReadFile("content/SKILL.md.tmpl")

@@ -32,6 +32,15 @@ type Module struct {
 	Decls       map[string]*sitter.Node // the initializer of a variable; the declaration itself of a function, class or enum
 	Exports     map[string]ExportRef
 	StarExports []string // specifiers of `export * from`
+	// Destructured are the names taken out of a value other than a module:
+	// `const { Screen } = createStackNavigator()`.
+	Destructured map[string]Destructured
+}
+
+// Destructured is a name's source: Prop of From.
+type Destructured struct {
+	From *sitter.Node
+	Prop string
 }
 
 // Text is n's source text.
@@ -41,7 +50,7 @@ func (m *Module) Text(n *sitter.Node) string { return n.Utf8Text(m.Src) }
 func NewModule(tree *sitter.Tree, src []byte, file string) *Module {
 	m := &Module{
 		File: file, Src: src, Tree: tree,
-		Imports: map[string]ImportRef{}, Decls: map[string]*sitter.Node{}, Exports: map[string]ExportRef{},
+		Imports: map[string]ImportRef{}, Decls: map[string]*sitter.Node{}, Exports: map[string]ExportRef{}, Destructured: map[string]Destructured{},
 	}
 	for _, n := range namedChildren(tree.RootNode()) {
 		m.statement(n)
@@ -59,8 +68,47 @@ func (m *Module) statement(n *sitter.Node) {
 		for _, c := range namedChildren(n) {
 			m.statement(c)
 		}
+	case "expression_statement":
+		m.commonJSExport(n)
 	default:
 		m.declare(n)
+	}
+}
+
+// commonJSExport reads `module.exports = X`, `module.exports.X = Y` and
+// `exports.X = Y`. What the module exports itself, its default included, is
+// what `module.exports` is assigned; an object's properties are also its names.
+func (m *Module) commonJSExport(n *sitter.Node) {
+	a := n.NamedChild(0)
+	if a == nil || a.Kind() != "assignment_expression" {
+		return
+	}
+	left, right := a.ChildByFieldName("left"), a.ChildByFieldName("right")
+	if left == nil || right == nil {
+		return
+	}
+	name, ok := strings.CutPrefix(m.Text(left), "module.exports")
+	if !ok {
+		if name, ok = strings.CutPrefix(m.Text(left), "exports"); !ok || name == "" {
+			return
+		}
+	}
+	if name != "" {
+		if name, ok = strings.CutPrefix(name, "."); ok && !strings.ContainsAny(name, ".[") {
+			m.Exports[name] = ExportRef{Node: right}
+		}
+		return
+	}
+	if spec := requireSpec(right, m.Src); spec != "" {
+		m.Exports["default"] = ExportRef{From: &ImportRef{Spec: spec, Name: "default"}}
+		m.StarExports = append(m.StarExports, spec)
+		return
+	}
+	m.Exports["default"] = ExportRef{Node: right}
+	for _, e := range ObjectEntries(Unwrap(right), m.Src) {
+		if e.Key != "" {
+			m.Exports[e.Key] = ExportRef{Node: e.Value}
+		}
 	}
 }
 
@@ -88,6 +136,16 @@ func (m *Module) declare(n *sitter.Node) []string {
 				if spec := requireSpec(val, m.Src); spec != "" { // const X = require('y')
 					m.Imports[m.Text(name)] = ImportRef{Spec: spec, Name: "*"}
 					delete(m.Decls, m.Text(name))
+				}
+				continue
+			}
+			if name.Kind() == "object_pattern" && requireSpec(val, m.Src) == "" {
+				bound, _ := Bindings(name, m.Src)
+				for _, b := range bound {
+					if b.Prop != "" {
+						m.Destructured[b.Name] = Destructured{val, b.Prop}
+						names = append(names, b.Name)
+					}
 				}
 				continue
 			}
@@ -287,6 +345,9 @@ func CallArgs(call *sitter.Node) []*sitter.Node {
 	}
 	return children(args)
 }
+
+// Children are n's named children without comments.
+func Children(n *sitter.Node) []*sitter.Node { return children(n) }
 
 // children are n's named children without comments.
 func children(n *sitter.Node) []*sitter.Node {

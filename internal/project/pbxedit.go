@@ -359,13 +359,26 @@ func PBXAppTargetIDs(src string) []string {
 	return ids
 }
 
-// PBXAppTargetID returns the id of the first application target.
+// PBXAppTargetID returns the id of the application target the SDK goes into: the
+// first that is an iOS app of its own, or the first there is.
 func PBXAppTargetID(src string) (string, bool) {
 	ids := PBXAppTargetIDs(src)
+	for _, id := range ids {
+		if PBXIsMainApp(src, id) {
+			return id, true
+		}
+	}
 	if len(ids) == 0 {
 		return "", false
 	}
 	return ids[0], true
+}
+
+// PBXIsMainApp reports whether an application target is an iOS app of its own:
+// not an App Clip, nor an app for a watch or another platform.
+func PBXIsMainApp(src, targetID string) bool {
+	productType, _ := PBXObjectAttr(src, targetID, "productType")
+	return productType == appProductTypePrefix && !forOtherPlatform(src, xcodeTarget{ID: targetID, ProductType: productType})
 }
 
 // PBXFrameworksPhaseID returns the id of targetID's frameworks build phase.

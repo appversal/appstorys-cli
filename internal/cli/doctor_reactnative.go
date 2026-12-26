@@ -10,6 +10,7 @@ import (
 
 	"github.com/appversal/appstorys-cli/internal/extract"
 	"github.com/appversal/appstorys-cli/internal/lang/ts"
+	"github.com/appversal/appstorys-cli/internal/project"
 )
 
 // doctorReactNative checks a React Native app: init where the app starts (see
@@ -34,13 +35,22 @@ func doctorReactNative(app *App, sites []extract.CallSite) ([]DoctorResult, erro
 		results = append(results, DoctorResult{Check: "requirements", Screen: "-", File: "package.json", TrackedAs: "-", Overlay: "-", Status: "fail: " + c.Reason})
 	}
 	results = append(results, checkReactNativeScreens(sites, inv)...)
+	for _, u := range inv.Unread {
+		results = append(results, DoctorResult{Check: rnUnreadCheck, Screen: "-", File: u.File, Line: u.Line, TrackedAs: "-", Overlay: "-", Status: "warn: " + u.problem(), Note: u.fix()})
+	}
 	if len(inv.Unused) > 0 {
 		results = append(results, DoctorResult{Check: rnUnusedCheck, Screen: "-", File: "-", TrackedAs: "-", Overlay: "-", Status: "info: " + unusedNote(inv.Unused)})
 	}
 	return results, nil
 }
 
-const rnUnusedCheck = "unused-screens"
+const (
+	rnUnusedCheck = "unused-screens"
+	rnUnreadCheck = "unread-screens"
+
+	// rnInnerOverlay is the Overlay of a page whose inner screens host them.
+	rnInnerOverlay = "inner"
+)
 
 // unusedNote says which screens were left out, by the files registering them.
 func unusedNote(unused []rnScreen) string {
@@ -66,7 +76,7 @@ func checkReactNativeInit(sites []extract.CallSite, inv rnInventory) DoctorResul
 		}
 	}
 	if len(inits) == 0 {
-		return DoctorResult{Check: "init", Screen: "-", File: "-", Status: "fail: no init call found"}
+		return DoctorResult{Check: "init", Screen: "-", File: "-", Status: noInitCall}
 	}
 	if len(inits) > 1 {
 		return DoctorResult{Check: "init", Screen: "-", File: inits[0].File, Line: inits[0].Line,
@@ -101,10 +111,20 @@ func checkReactNativeUsage(app *App, sites []extract.CallSite, inv rnInventory) 
 		}
 		checked[s.File] = true
 		m := inv.Index.module(s.File)
-		if m == nil || !rnReceiverUse.Match(m.Src) {
-			continue // reached through one of the config's receivers
+		if m == nil {
+			continue
 		}
 		row := DoctorResult{Check: "sdk-import", Screen: "-", File: s.File, Line: s.Line, TrackedAs: "-", Overlay: "-"}
+		if !rnReceiverUse.Match(m.Src) { // reached under another name, or through the config's receivers
+			for _, ref := range m.Imports {
+				if ref.Spec == reactNativePackage && ref.Name == "default" && !ref.Type {
+					row.Status = "fail: the SDK has no default export: write `import { AppStorys } from '" + reactNativePackage + "'`"
+					out = append(out, row)
+					break
+				}
+			}
+			continue
+		}
 		ref, imported := m.Imports["AppStorys"]
 		_, declared := m.Decls["AppStorys"]
 		switch {
@@ -144,6 +164,15 @@ func checkReactNativeUsage(app *App, sites []extract.CallSite, inv rnInventory) 
 		}
 		if len(args) < need {
 			row.Status = fmt.Sprintf("fail: SDK %s takes %s, but the call passes %d argument(s)", normalizeVersion(version), want, len(args))
+			out = append(out, row)
+			continue
+		}
+		var texts []string
+		for _, a := range args {
+			texts = append(texts, m.Text(a))
+		}
+		if passesIDs(project.ReactNative, version, texts) {
+			row.Status = fmt.Sprintf("fail: SDK %s takes %s, but the call passes the app and account ids older versions took", normalizeVersion(version), want)
 			out = append(out, row)
 			continue
 		}
@@ -201,7 +230,13 @@ func checkReactNativeScreens(sites []extract.CallSite, inv rnInventory) []Doctor
 		if len(inv.Index.screenSites(sites, *s.Comp, "overlay-host")) > 0 {
 			row.Overlay = "root"
 		}
+		if len(s.Inner) > 0 && row.Overlay == "missing" {
+			row.Overlay = rnInnerOverlay
+		}
 		switch {
+		case row.TrackedAs == "-" && row.Overlay == rnInnerOverlay:
+			row.Status = "warn: not tracked: it shows other screens inside it"
+			row.Note = wrapProblem(s, names)
 		case row.TrackedAs == "-":
 			row.Status = "fail: not tracked"
 			row.Note = wrapProblem(s, names)
@@ -245,10 +280,17 @@ func wrapProblem(s rnScreen, names map[string][]string) string {
 		}
 		return fmt.Sprintf("%s is registered under %d names (%s), so one name in its source would be wrong for the others: pass the route's name (`<AppStorys.Screen name={route.name}>`), or set one under screens.names", s.Comp.Name, len(n), list)
 	}
+	if len(s.Inner) > 0 {
+		list := strings.Join(s.Inner[:min(3, len(s.Inner))], ", ")
+		if len(s.Inner) > 3 {
+			list += ", ..."
+		}
+		return fmt.Sprintf("it shows other screens inside it (%s), and an AppStorys.Screen around them would show their campaigns twice: to target the page itself call AppStorys.trackScreen(%q) when it opens, or list it under screens.ignore", list, s.label())
+	}
 	if s.Name == "" {
 		why := "it's registered without a name"
 		if s.NameExpr != "" {
-			why = "its name `" + s.NameExpr + "` isn't settled by the source"
+			why = "its name `" + s.Shown + "` isn't settled by the source"
 		}
 		return why + ": set it under screens.names as " + s.label() + ": <name>"
 	}

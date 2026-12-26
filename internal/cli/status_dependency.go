@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/appversal/appstorys-cli/internal/parse"
@@ -21,6 +24,38 @@ type sdkDependency struct {
 	Version string
 	File    string
 	Line    int
+	// Minimum is true when Version is the least an iOS project asks for, not
+	// what it resolves to or pins.
+	Minimum bool
+}
+
+var (
+	wholeVersionRe = regexp.MustCompile(`^[=v ]*\d+\.\d+\.\d+[\w.+-]*$`)
+	majorRe        = regexp.MustCompile(`\d+`)
+)
+
+// olderThan reports whether the app's SDK is known to be older than supported. A
+// range or a minimum isn't one version: it can bring supported, unless it is of
+// an earlier major version and has no other end.
+func (d sdkDependency) olderThan(supported string) bool {
+	v := strings.TrimSpace(d.Version)
+	if d.Minimum || strings.HasPrefix(v, "^") || strings.HasPrefix(v, "~") {
+		if strings.ContainsAny(v, "<>| ") {
+			return false
+		}
+		has, _ := strconv.Atoi(majorRe.FindString(v))
+		want, _ := strconv.Atoi(majorRe.FindString(supported))
+		return has < want
+	}
+	m := regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)$`).FindStringSubmatch(supported)
+	if m == nil || !wholeVersionRe.MatchString(v) {
+		return false
+	}
+	var want [3]int
+	for i := range want {
+		want[i], _ = strconv.Atoi(m[i+1])
+	}
+	return !atLeast(v, want)
 }
 
 // detectSDKDependency reads the build and lock files for p. A lock file's
@@ -59,7 +94,7 @@ func androidSDKDependency(root string) (sdkDependency, error) {
 		}
 		lines := strings.Split(string(data), "\n")
 		for i, line := range lines {
-			if !strings.Contains(strings.ToLower(line), "appstorys-android-sdk") {
+			if !strings.Contains(strings.ToLower(line), "appstorys-android-sdk") || commentedOut(line) {
 				continue
 			}
 			dep := sdkDependency{Found: true, File: rel, Line: i + 1}
@@ -79,6 +114,12 @@ func androidSDKDependency(root string) (sdkDependency, error) {
 		}
 	}
 	return best, nil
+}
+
+// commentedOut reports whether the whole line is a comment.
+func commentedOut(line string) bool {
+	t := strings.TrimSpace(line)
+	return strings.HasPrefix(t, "//") || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "*") || strings.HasPrefix(t, "/*")
 }
 
 // tomlVersion finds `name = "x"` in a version catalog's [versions] table.
@@ -128,7 +169,11 @@ func flutterSDKDependency(root string) (sdkDependency, error) {
 	for i, line := range strings.Split(string(data), "\n") {
 		t := strings.TrimSpace(line)
 		if v, ok := strings.CutPrefix(t, flutterPackage+":"); ok && line != t {
-			return sdkDependency{Found: true, Version: unquote(stripComment(v)), File: "pubspec.yaml", Line: i + 1}, nil
+			dep := sdkDependency{Found: true, File: "pubspec.yaml", Line: i + 1}
+			if v = unquote(stripComment(v)); !strings.HasPrefix(v, "{") { // {git: {url: ...}}
+				dep.Version = v
+			}
+			return dep, nil
 		}
 	}
 	return sdkDependency{}, nil
@@ -199,6 +244,8 @@ const iosPackage = "Appstorys_iOS"
 // iosVersionRe matches the first quoted string on a Package.swift line
 // that starts with a digit — the version requirement in
 // `.package(url: "...", from: "5.0.3")`.
+var exactRe = regexp.MustCompile(`\bexact\b`)
+
 var iosVersionRe = regexp.MustCompile(`"([0-9][^"]*)"`)
 
 // iosSDKDependency reads Swift Package Manager's files, and the Xcode project
@@ -209,6 +256,16 @@ func iosSDKDependency(root string) (sdkDependency, error) {
 		if dep, ok := iosPinDependency(data, "Package.resolved"); ok {
 			return dep, nil
 		}
+	}
+
+	if project.TuistManifest(root) != "" {
+		return tuistSDKDependency(root), nil
+	}
+	if project.XcodeGenManifest(root) != "" {
+		if dep, ok := project.ReadXcodeGenDependency(root, appStorysPackageURL); ok {
+			return sdkDependency{Found: true, Version: dep.Version, File: project.XcodeGenSpec, Line: dep.Line, Minimum: !dep.Exact}, nil
+		}
+		// One it includes can be in the generated project.
 	}
 
 	// Added through Xcode (File > Add Packages): the package reference lives in
@@ -222,7 +279,7 @@ func iosSDKDependency(root string) (sdkDependency, error) {
 		if !strings.Contains(strings.ToLower(p.URL+" "+p.Name), strings.ToLower(iosPackage)) {
 			continue
 		}
-		return sdkDependency{Found: true, Version: p.Version, File: p.File, Line: p.Line}, nil
+		return sdkDependency{Found: true, Version: p.Version, File: p.File, Line: p.Line, Minimum: path.Base(p.File) != "Package.resolved"}, nil
 	}
 
 	data, err := os.ReadFile(filepath.Join(root, "Package.swift"))
@@ -233,16 +290,65 @@ func iosSDKDependency(root string) (sdkDependency, error) {
 		return sdkDependency{}, fmt.Errorf("reading Package.swift: %w", err)
 	}
 	for i, line := range strings.Split(string(data), "\n") {
-		if !strings.Contains(strings.ToLower(line), strings.ToLower(iosPackage)) {
+		if !strings.Contains(strings.ToLower(line), strings.ToLower(iosPackage)) || commentedOut(line) {
 			continue
 		}
 		dep := sdkDependency{Found: true, File: "Package.swift", Line: i + 1}
 		if m := iosVersionRe.FindStringSubmatch(line); m != nil {
-			dep.Version = m[1]
+			dep.Version, dep.Minimum = m[1], !exactRe.MatchString(line)
 		}
 		return dep, nil
 	}
 	return sdkDependency{}, nil
+}
+
+// tuistPackage is where a Tuist project declares its Swift packages.
+const tuistPackage = "Tuist/Package.swift"
+
+var tuistSDKRe = regexp.MustCompile(`(?i)url:\s*"[^"]*` + iosPackage + `[^"]*"([^"]*(?:"[^"]*")?)`)
+
+// tuistSDKDependency reads the packages a Tuist project declares: in its
+// Package.swift, or in the manifests themselves.
+func tuistSDKDependency(root string) sdkDependency {
+	const lock = "Tuist/Package.resolved"
+	if data, err := os.ReadFile(filepath.Join(root, lock)); err == nil {
+		if dep, ok := iosPinDependency(data, lock); ok {
+			return dep
+		}
+	}
+	for _, rel := range append([]string{tuistPackage, "Package.swift"}, project.TuistFiles(root)...) {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			continue
+		}
+		at := tuistSDKRe.FindSubmatchIndex(data)
+		if at == nil {
+			continue
+		}
+		dep := sdkDependency{Found: true, File: rel, Line: strings.Count(string(data[:at[0]]), "\n") + 1}
+		if m := iosVersionRe.FindSubmatch(data[at[2]:at[3]]); m != nil {
+			dep.Version, dep.Minimum = string(m[1]), !exactRe.Match(data[at[2]:at[3]])
+		}
+		return dep
+	}
+	return sdkDependency{}
+}
+
+// tuistLinksSDK reports whether a manifest names the SDK's product, which a
+// target needs to import it.
+func tuistLinksSDK(root string) bool {
+	return slices.ContainsFunc(project.TuistFiles(root), func(rel string) bool {
+		if strings.HasSuffix(rel, "Package.swift") {
+			return false
+		}
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		return err == nil && strings.Contains(string(data), `"`+appStorysProductName+`"`)
+	})
+}
+
+// tuistSteps says how the SDK gets into a Tuist app.
+func tuistSteps(version string) string {
+	return fmt.Sprintf("add `.package(url: \"%s\", from: \"%s\")` to %s and `.external(name: \"%s\")` to the app target's dependencies in its manifest, then run `tuist install` and `tuist generate`", appStorysPackageURL, version, tuistPackage, appStorysProductName)
 }
 
 // iosPinDependency returns the dependency a Package.resolved pins for the

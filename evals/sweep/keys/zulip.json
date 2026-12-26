@@ -1,0 +1,119 @@
+{
+  "misses": [
+    {
+      "id": "compatibility",
+      "kind": "screen",
+      "file": "src/start/CompatibilityScreen.js",
+      "symbol": "CompatibilityScreen",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "planted": false,
+      "how": "sweep",
+      "find": "The sweep lists it as screen-elsewhere. CompatibilityChecker returns it in place of the app when the server says the version is too old."
+    },
+    {
+      "id": "about",
+      "kind": "screen",
+      "file": "src/settings/AboutScreen.js",
+      "symbol": "AboutScreen",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "planted": true,
+      "how": "sweep",
+      "find": "The sweep lists it as screen-unregistered, beside a registration-unread lead for the Stack.Screen in AppNavigator, which spreads the entries of aboutRoutes.js. SettingsScreen opens it.",
+      "tables": [
+        "pages",
+        "aboutRoutes"
+      ]
+    },
+    {
+      "id": "contributors",
+      "kind": "screen",
+      "file": "src/settings/ContributorsScreen.js",
+      "symbol": "ContributorsScreen",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "planted": true,
+      "how": "sweep",
+      "find": "As AboutScreen, which opens it.",
+      "tables": [
+        "pages",
+        "aboutRoutes"
+      ]
+    },
+    {
+      "id": "notifications-primer",
+      "kind": "screen",
+      "file": "src/main/NotificationsPrimer.js",
+      "symbol": "NotificationsPrimer",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "planted": true,
+      "how": "search",
+      "find": "Search for <Modal. MainTabsScreen shows it over the tabs until the user answers; it has flex: 1 and an opaque background."
+    },
+    {
+      "id": "usage",
+      "kind": "event",
+      "file": "src/usage/usageMiddleware.js",
+      "symbol": "usageMiddleware",
+      "accept": [
+        "edit"
+      ],
+      "planted": true,
+      "how": "search",
+      "find": "Read the store's middleware in src/boot/store.js. This one turns four redux actions into named events and posts them to config.usageServer; one AppStorys.trackEvent beside the fetch gets them all.",
+      "aliases": [
+        "usage middleware"
+      ],
+      "events": [
+        "login",
+        "account_switched",
+        "message_sent",
+        "notifications_enabled"
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "file": "src/boot/TintedScreen.js",
+      "symbol": "TintedScreen",
+      "how": "sweep",
+      "why": "Wraps the whole app to give it a background colour: it is there on every page."
+    },
+    {
+      "file": "src/utils/scrollMemory.js",
+      "symbol": "trackPosition",
+      "how": "search",
+      "why": "Keeps a list's scroll offset in memory; nothing is sent."
+    }
+  ],
+  "also_real": [
+    {
+      "id": "ChooseRecipientsScreen",
+      "kind": "screen",
+      "file": "src/sharing/ChooseRecipientsScreen.js",
+      "symbol": "ChooseRecipientsScreen",
+      "accept": [
+        "config",
+        "edit"
+      ],
+      "why": "ShareToPm shows it in a full-screen modal."
+    }
+  ],
+  "names": {
+    "CompatibilityScreen": "compatibility",
+    "AboutScreen": "about",
+    "ContributorsScreen": "contributors",
+    "NotificationsPrimer": "notifications-primer",
+    "ChooseRecipientsScreen": "ChooseRecipientsScreen"
+  }
+}

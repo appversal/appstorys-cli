@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -34,9 +35,12 @@ type rnIndex struct {
 	resolved   map[string]string
 	aliases    []rnAlias
 	baseURL    string
-	workspace  map[string]string // package name → its directory
-	navigators map[string]bool   // isNavigator's answers
-	unused     map[string]bool   // files the app never loads; see findUnused
+	workspace  map[string]string              // package name → its directory
+	navigators map[string]bool                // isNavigator's answers
+	unused     map[string]bool                // files the app never loads; see findUnused
+	bound      map[uintptr]map[string]rnValue // a loop function's parameters, for the item being read
+	unread     []rnUnread                     // see screens
+	events     *rnEventReader                 // set when events are read, which follows calls too
 }
 
 type rnAlias struct {
@@ -54,7 +58,7 @@ func newRNIndex(root string) (*rnIndex, error) {
 	if err != nil {
 		return nil, err
 	}
-	x := &rnIndex{root: abs, platform: "ios", pool: pool, mods: map[string]*ts.Module{}, resolved: map[string]string{}, navigators: map[string]bool{}}
+	x := &rnIndex{root: abs, platform: "ios", pool: pool, mods: map[string]*ts.Module{}, resolved: map[string]string{}, navigators: map[string]bool{}, bound: map[uintptr]map[string]rnValue{}}
 	x.workspace = workspacePackages(abs)
 	x.readTSConfig(filepath.Join(abs, "tsconfig.json"), 0)
 	return x, nil
@@ -79,6 +83,9 @@ func (x *rnIndex) module(rel string) *ts.Module {
 		return m
 	}
 	if src, err := os.ReadFile(filepath.Join(x.root, filepath.FromSlash(rel))); err == nil {
+		if strings.HasSuffix(rel, ".json") {
+			src = append([]byte("module.exports = "), src...)
+		}
 		if tree, err := x.pool.Parse(context.Background(), src); err == nil {
 			m = ts.NewModule(tree, src, rel)
 		}
@@ -156,6 +163,9 @@ func (x *rnIndex) file(from, spec string) string {
 
 func (x *rnIndex) findFile(from, spec string) string {
 	if strings.HasPrefix(spec, ".") {
+		if f := path.Join(path.Dir(from), spec); x.events != nil && strings.HasSuffix(f, ".json") && x.isFile(f) {
+			return f
+		}
 		return x.source(path.Join(path.Dir(from), spec))
 	}
 	for _, a := range x.aliases {
@@ -282,7 +292,7 @@ func (x *rnIndex) source(base string) string {
 	}
 	for _, b := range bases {
 		for _, p := range []string{"." + x.platform, ".native", ""} {
-			for _, e := range []string{".tsx", ".ts", ".jsx", ".js"} {
+			for _, e := range []string{".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs"} {
 				if x.isFile(b + p + e) {
 					return b + p + e
 				}
@@ -454,6 +464,15 @@ type rnValue struct {
 	Mod  *ts.Module
 	Node *sitter.Node
 	Name string // the last name it went by
+	// Key is set instead of Node for an object's or module's key, which the
+	// source doesn't hold as an expression.
+	Key string
+
+	// The rest is only set while events are read.
+	SDK   string   // part of the AppStorys SDK: "*", "AppStorys" or "AppStorys.trackEvent"
+	Undef bool     // undefined: an argument or property nobody passed
+	Omit  []string // properties `{ a, ...rest }` took out of it
+	Rest  *rnArgs  // the arguments `...args` holds
 }
 
 const rnMaxHops = 25
@@ -466,6 +485,19 @@ func (x *rnIndex) value(m *ts.Module, n *sitter.Node, hops int) (rnValue, bool) 
 	if n == nil || hops > rnMaxHops {
 		return rnValue{}, false
 	}
+	if x.events != nil {
+		return x.events.remember(n, func() (rnValue, bool) {
+			if v, ok, done := x.eventValue(m, n, hops); done {
+				return v, ok
+			}
+			return x.sourceValue(m, n, hops)
+		})
+	}
+	return x.sourceValue(m, n, hops)
+}
+
+// sourceValue is value for what doesn't depend on calls.
+func (x *rnIndex) sourceValue(m *ts.Module, n *sitter.Node, hops int) (rnValue, bool) {
 	switch n.Kind() {
 	case "identifier", "shorthand_property_identifier":
 		return x.local(m, m.Text(n), n, hops+1)
@@ -516,30 +548,64 @@ func (x *rnIndex) local(m *ts.Module, name string, site *sitter.Node, hops int) 
 	// A variable of an enclosing function hides the module's.
 	if site != nil {
 		for p := site.Parent(); p != nil; p = p.Parent() {
-			if p.Kind() != "statement_block" {
+			if x.events != nil {
+				if v, ok, done := x.eventScope(p, m, name, site, hops); done {
+					return named(v, ok)
+				}
+			}
+			if ts.IsFunction(p) {
+				if v, ok := x.bound[p.Id()][name]; ok {
+					return named(v, v.Mod != nil)
+				}
+				if x.events == nil && declaresParam(p, m, name) {
+					return rnValue{}, false // whatever the caller passes
+				}
+			}
+			if p.Kind() != "statement_block" || x.events != nil && !slices.Contains(x.events.blockNames(m, p), name) {
 				continue
 			}
-			if d := blockDecl(p, m, name); d != nil && d.Id() != site.Id() {
+			if d, prop := blockDecl(p, m, name); d != nil && d.Id() != site.Id() {
+				if prop != "" {
+					return named(x.member(m, d, prop, hops+1))
+				}
 				return named(x.value(m, d, hops+1))
 			}
 		}
 	}
 	if d, ok := m.Decls[name]; ok {
+		if x.events != nil && d.Parent() != nil && len(x.events.reassigned(m, d.Parent(), m.Tree.RootNode(), name)) > 0 {
+			return rnValue{Mod: m, Node: d.Parent(), Name: name}, true
+		}
 		return named(x.value(m, d, hops+1))
 	}
 	if ref, ok := m.Imports[name]; ok {
 		return named(x.imported(m, ref, hops+1))
 	}
+	if d, ok := m.Destructured[name]; ok {
+		return named(x.member(m, d.From, d.Prop, hops+1))
+	}
 	return rnValue{}, false
 }
 
-// blockDecl is the initializer of name when block itself declares it.
-func blockDecl(block *sitter.Node, m *ts.Module, name string) *sitter.Node {
+// declaresParam reports whether name is one of fn's parameters.
+func declaresParam(fn *sitter.Node, m *ts.Module, name string) bool {
+	for _, p := range ts.Params(fn) {
+		known, unknown := ts.Bindings(p, m.Src)
+		if slices.Contains(unknown, name) || slices.ContainsFunc(known, func(b ts.Binding) bool { return b.Name == name }) {
+			return true
+		}
+	}
+	return false
+}
+
+// blockDecl is the initializer of name when block itself declares it, and the
+// property of it that name is, for `const { name } = init`.
+func blockDecl(block *sitter.Node, m *ts.Module, name string) (init *sitter.Node, prop string) {
 	for i := range block.NamedChildCount() {
 		c := block.NamedChild(i)
 		if c.Kind() == "function_declaration" {
 			if id := c.ChildByFieldName("name"); id != nil && m.Text(id) == name {
-				return c
+				return c, ""
 			}
 		}
 		if c.Kind() != "lexical_declaration" && c.Kind() != "variable_declaration" {
@@ -547,17 +613,28 @@ func blockDecl(block *sitter.Node, m *ts.Module, name string) *sitter.Node {
 		}
 		for j := range c.NamedChildCount() {
 			d := c.NamedChild(j)
-			if id := d.ChildByFieldName("name"); id != nil && id.Kind() == "identifier" && m.Text(id) == name {
-				return d.ChildByFieldName("value")
+			id := d.ChildByFieldName("name")
+			if id == nil {
+				continue
+			}
+			known, _ := ts.Bindings(id, m.Src)
+			for _, b := range known {
+				if b.Name == name && b.Pos < 0 && (b.Prop != "" || id.Kind() == "identifier") {
+					return d.ChildByFieldName("value"), b.Prop
+				}
 			}
 		}
 	}
-	return nil
+	return nil, ""
 }
 
 func (x *rnIndex) imported(m *ts.Module, ref ts.ImportRef, hops int) (rnValue, bool) {
+	if x.events != nil && ref.Spec == reactNativePackage {
+		return sdkMember(rnValue{Mod: m, SDK: "*"}, ref.Name), true
+	}
 	f := x.file(m.File, ref.Spec)
 	if f == "" {
+		x.events.notInstalled(ref.Spec)
 		return rnValue{}, false
 	}
 	t := x.module(f)
@@ -611,6 +688,14 @@ func (x *rnIndex) memberOf(obj rnValue, prop string, hops int) (rnValue, bool) {
 	if hops > rnMaxHops {
 		return rnValue{}, false
 	}
+	if obj.Key != "" {
+		return rnValue{}, false
+	}
+	if x.events != nil {
+		if v, ok, done := x.eventMember(obj, prop, hops); done {
+			return v, ok
+		}
+	}
 	if obj.Node == nil {
 		return x.exported(obj.Mod, prop, hops+1)
 	}
@@ -658,6 +743,9 @@ func (x *rnIndex) stringValue(m *ts.Module, n *sitter.Node, hops int) (string, b
 // source.
 func (x *rnIndex) stringValues(m *ts.Module, n *sitter.Node, hops int) []string {
 	v, ok := x.value(m, n, hops+1)
+	if ok && v.Key != "" {
+		return []string{v.Key}
+	}
 	if !ok || v.Node == nil {
 		return nil
 	}
@@ -697,10 +785,19 @@ func (c rnComponent) line() int { return int(c.Node.StartPosition().Row) + 1 }
 // `connect(a)(X)`, `Sentry.wrap(X)`, `withSuspense({ Component: X })`).
 func (x *rnIndex) component(m *ts.Module, n *sitter.Node, hops int) (rnComponent, bool) {
 	v, ok := x.value(m, n, hops+1)
-	if !ok || hops > rnMaxHops {
+	if !ok {
+		return rnComponent{}, false
+	}
+	return x.componentOf(v, hops)
+}
+
+// componentOf is component for a value already followed.
+func (x *rnIndex) componentOf(v rnValue, hops int) (rnComponent, bool) {
+	if hops > rnMaxHops || v.Key != "" || v.SDK != "" || v.Undef {
 		return rnComponent{}, false
 	}
 	if v.Node == nil {
+		var ok bool
 		v, ok = x.exported(v.Mod, "default", hops+1)
 		if !ok || v.Node == nil {
 			return rnComponent{}, false
@@ -718,7 +815,7 @@ func (x *rnIndex) component(m *ts.Module, n *sitter.Node, hops int) (rnComponent
 	}
 	src := v.Mod.Src
 	switch {
-	case ts.IsNavigatorValue(v.Node, src):
+	case ts.IsNavigatorValue(v.Mod, v.Node):
 		return rnComponent{Mod: v.Mod, Node: v.Node, Name: name, Navigator: true}, true
 	case ts.IsClass(v.Node):
 		if !ts.IsComponentClass(v.Node, src) {

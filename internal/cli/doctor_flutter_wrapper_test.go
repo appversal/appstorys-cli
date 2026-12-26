@@ -112,8 +112,8 @@ func TestDoctorFlutterWrappedRouteCountedOnce(t *testing.T) {
 	}
 }
 
-// Test code isn't app code: a ValueKey in test/ or test_benchmarks/ is not an
-// AppStorys tag, while lib/ files are scanned, a local package's lib/ and an
+// Test code isn't app code: a ValueKey in test/ or test_benchmarks/ is not
+// listed, while lib/ files are scanned, a local package's lib/ and an
 // A/B-test feature folder included.
 func TestScanFlutterSkipsTestDirectories(t *testing.T) {
 	dir := flutterInitApp(t, "void main() {\n  runApp(App());\n}\n", "")
@@ -138,13 +138,13 @@ func TestScanFlutterSkipsTestDirectories(t *testing.T) {
 	writeFile(t, dir, "pubspec.yaml", strings.Replace(string(pub), "dependencies:\n", "dependencies:\n  ui:\n    path: packages/ui\n", 1))
 	app := testApp(t, dir)
 	info, _ := mustDetect(t, app, project.Flutter)
-	sites, err := scanPlatform(app, info)
+	sites, err := scanWithKeys(app, info)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var tags []string
 	for _, s := range sites {
-		if s.Kind == "tag" {
+		if s.Kind == widgetKey {
 			tags = append(tags, s.Name)
 		}
 	}

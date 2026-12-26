@@ -1,6 +1,8 @@
 package ts
 
 import (
+	"regexp"
+	"slices"
 	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -111,6 +113,75 @@ func RendersNavigator(n *sitter.Node, src []byte) bool {
 		return !found
 	})
 	return found
+}
+
+// contentElement matches elements that show something to read or fill in, by the
+// names React Native and the common UI kits give them.
+var contentElement = regexp.MustCompile(`^(Animated\.)?(Image|FlatList|SectionList|FlashList|ScrollView|Button|Switch|\w*(Text|Input|Header|Title|Search[Bb]ar))$`)
+
+// ShowsBesideNavigator reports whether what fn's component returns holds
+// content next to a navigator: `<View><Input /><Tab.Navigator>...</View>`. What
+// is around the navigator, in its props or in other returns doesn't count.
+func ShowsBesideNavigator(component *sitter.Node, src []byte) bool {
+	fn := RenderFunc(component, src)
+	if fn == nil {
+		return false
+	}
+	var beside func(n *sitter.Node) bool
+	beside = func(n *sitter.Node) bool { // n holds the navigator
+		if name := jsxName(n, src); name == "Navigator" || strings.HasSuffix(name, ".Navigator") {
+			return false
+		}
+		for _, c := range elementChildren(n) {
+			if RendersNavigator(c, src) {
+				if beside(c) {
+					return true
+				}
+			} else if showsContent(c, src) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, r := range ReturnedExprs(fn, src) {
+		if v := Unwrap(r); RendersNavigator(v, src) && beside(v) {
+			return true
+		}
+	}
+	return false
+}
+
+func jsxName(n *sitter.Node, src []byte) string {
+	if !IsJSX(n) {
+		return ""
+	}
+	return JSXName(n, src)
+}
+
+// elementChildren are n's children, without a JSX element's tags and props.
+func elementChildren(n *sitter.Node) []*sitter.Node {
+	var out []*sitter.Node
+	for _, c := range children(n) {
+		switch c.Kind() {
+		case "jsx_opening_element", "jsx_closing_element", "jsx_attribute":
+		default:
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func showsContent(n *sitter.Node, src []byte) bool {
+	if n.Kind() == "jsx_text" {
+		return strings.TrimSpace(n.Utf8Text(src)) != ""
+	}
+	if contentElement.MatchString(jsxName(n, src)) {
+		return true
+	}
+	if n.Kind() == "jsx_self_closing_element" {
+		return false
+	}
+	return slices.ContainsFunc(elementChildren(n), func(c *sitter.Node) bool { return showsContent(c, src) })
 }
 
 // Walk visits n and its descendants, not descending where visit returns false.

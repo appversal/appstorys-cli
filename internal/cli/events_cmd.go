@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -122,6 +123,7 @@ func catalogRows(items []catalog.Item) [][]string {
 			for k := range it.Properties {
 				keys = append(keys, k)
 			}
+			slices.Sort(keys)
 			propParts := make([]string, 0, len(keys))
 			for _, k := range keys {
 				propParts = append(propParts, fmt.Sprintf("%s:%s", k, it.Properties[k]))

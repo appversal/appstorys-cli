@@ -5,12 +5,15 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
 
+	"github.com/appversal/appstorys-cli/internal/config"
 	"github.com/appversal/appstorys-cli/internal/skill"
 	"github.com/appversal/appstorys-cli/internal/symbols"
 )
@@ -145,10 +148,77 @@ func checkInvocation(root *cobra.Command, span string) error {
 func TestSkillNoRegisterCommand(t *testing.T) {
 	root := NewRootCmd()
 	if cmd, _, err := root.Find([]string{"events", "register"}); err == nil && cmd.Name() == "register" {
-		t.Fatal("`events register` now exists: update SKILL.md step 5 and the hard rules, then update this test")
+		t.Fatal("`events register` now exists: update SKILL.md's last step and the hard rules, then update this test")
 	}
 	if !strings.Contains(fileNamed(renderSkill(t), skill.Name+"/SKILL.md"), "no `events register` command") {
 		t.Error("SKILL.md no longer says this version has no `events register`; keep this test and the skill in sync")
+	}
+}
+
+// TestSkillHasSweep checks that the guide has the sweep step, in order, and that
+// the reference explains every field and kind the sweep writes.
+func TestSkillHasSweep(t *testing.T) {
+	files := renderSkill(t)
+	guide := fileNamed(files, skill.Name+"/SKILL.md")
+	for section, wants := range map[string][]string{
+		"## Hard rules": {
+			"never dismiss a lead you haven't opened",
+			"Never dismiss several leads with one reason unless you opened each of them",
+			"restore only the files that edit changed, by name. Never restore the whole tree",
+		},
+		"### 4. Sweep": {
+			"appstorys-cli sweep --format json", "NotChecked", "NotLoaded", "extra: [",
+			"search for every caller",
+			"dismiss it with the developer's reason, using the ID from a fresh sweep",
+		},
+		"## Config":     {"If it fails on an old `sweep.dismissed` entry", "appstorys-cli sweep restore <id>"},
+		"### 5. Verify": {"`appstorys-cli sweep --format json` reports `Open: 0`", "dismissed with their reason"},
+	} {
+		_, text, _ := strings.Cut(guide, "\n"+section)
+		text, _, _ = strings.Cut(text, "\n##")
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%q in SKILL.md doesn't say %q", section, want)
+			}
+		}
+	}
+	var steps []string
+	for i, m := range regexp.MustCompile(`(?m)^### (\d+)\. (.*)$`).FindAllStringSubmatch(guide, -1) {
+		if m[1] != strconv.Itoa(i+1) {
+			t.Errorf("step %q is numbered %s, want %d", m[2], m[1], i+1)
+		}
+		steps = append(steps, m[2])
+	}
+	if len(steps) < 5 || !strings.HasPrefix(steps[3], "Sweep") || steps[4] != "Verify" {
+		t.Errorf("steps = %q, want the sweep fourth, before Verify", steps)
+	}
+
+	output := fileNamed(files, skill.Name+"/reference/output.md")
+	for _, typ := range []reflect.Type{
+		reflect.TypeFor[SweepReport](), reflect.TypeFor[Lead](), reflect.TypeFor[LeadEvidence](),
+		reflect.TypeFor[SweepNotLoaded](), reflect.TypeFor[SweepNotChecked](), reflect.TypeFor[config.DismissedLead](),
+	} {
+		_, section, found := strings.Cut(output, "### `"+typ.Name()+"`\n")
+		if !found {
+			t.Errorf("reference/output.md has no %s", typ.Name())
+			continue
+		}
+		section, _, _ = strings.Cut(section, "\n#")
+		for i := range typ.NumField() {
+			name := typ.Field(i).Name
+			if !regexp.MustCompile("(?m)^\\| `" + name + "` \\| [^|]+ \\| \\S.* \\|$").MatchString(section) {
+				t.Errorf("reference/output.md doesn't explain %s.%s", typ.Name(), name)
+			}
+		}
+	}
+	reactNative := fileNamed(files, skill.Name+"/reference/react-native.md")
+	for _, kind := range leadKinds {
+		if !strings.Contains(output, "`"+kind+"`") {
+			t.Errorf("reference/output.md doesn't list the kind %s", kind)
+		}
+		if !strings.Contains(reactNative, "- `"+kind+"`") {
+			t.Errorf("reference/react-native.md has no line for the kind %s", kind)
+		}
 	}
 }
 

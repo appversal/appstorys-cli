@@ -6,6 +6,7 @@
 - **Screens:** `AppStorys.trackScreen('Name', context)` in the screen's `State.initState`, or, for a `StatelessWidget`, the route returning `AppStorysScreen(name: 'Name', child: TheScreen())` (the wrapper `integrate` generates in `lib/appstorys_screen.dart`, which tracks in its own `initState`). `doctor`/`integrate` discover screens from `MaterialApp(routes: {...})` and `go_router`'s `GoRoute(path:, builder:)`, with or without `const` on the returned widget.
 - **Overlay host:** `...AppStorys.overlayElements()` spread into the `children` of a `Stack` in that screen's `build`. It must be inside a `Stack`: outside one, its `Positioned` children fail. It must also be **inside a Navigator's page**: its full-screen layer uses `OverlayPortal`, so a host in `MaterialApp(builder:)` (above the Navigator) crashes with "No Overlay widget found". `AppStorysScreen` hosts it inside the page.
 - **Screen capture:** the SDK only shows its Capture Screen button where the app places `AppStorys.captureScreen(name, context)`, and the screenshot needs a `RepaintBoundary` above that button (without one, every capture fails with a type error the user never sees). `AppStorysScreen` includes both.
+- **Element keys:** the SDK finds a tooltip's target, and captures elements, by any `ValueKey<String>` on screen. `scan --kind widget-key` lists the app's; they aren't a sign that AppStorys is integrated.
 - **Names:** screen names and widget positions are exact-match targeting keys. Never rename existing ones.
 
 ## What the CLI does

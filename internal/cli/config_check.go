@@ -13,6 +13,7 @@ import (
 	"github.com/appversal/appstorys-cli/internal/lang/dart"
 	"github.com/appversal/appstorys-cli/internal/lang/ts"
 	"github.com/appversal/appstorys-cli/internal/output"
+	"github.com/appversal/appstorys-cli/internal/parse"
 	"github.com/appversal/appstorys-cli/internal/project"
 )
 
@@ -52,7 +53,7 @@ func newConfigCheckCmd() *cobra.Command {
 
 func configCheckRows(app *App) (rows [][]string, unmatched int, err error) {
 	cfg := *app.Config
-	sites, _, err := scanProject(app, nil)
+	sites, platforms, err := scanProject(app, nil)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -74,6 +75,29 @@ func configCheckRows(app *App) (rows [][]string, unmatched int, err error) {
 		return n
 	}
 
+	if len(cfg.Include)+len(cfg.Exclude) > 0 {
+		var files []string
+		for _, p := range platforms {
+			all, err := allSourceFiles(app, p)
+			if err != nil {
+				return nil, 0, err
+			}
+			files = append(files, all...)
+		}
+		count := func(entry string, patterns []string, detail string) {
+			for _, p := range patterns {
+				n := 0
+				for _, f := range files {
+					if parse.Covers([]string{p}, f) {
+						n++
+					}
+				}
+				add(entry+": "+p, n, detail)
+			}
+		}
+		count("include", cfg.Include, "source files it keeps")
+		count("exclude", cfg.Exclude, "source files it leaves out")
+	}
 	for _, w := range cfg.Wrappers {
 		concept := w.Concept
 		if concept == "" {
@@ -94,7 +118,7 @@ func configCheckRows(app *App) (rows [][]string, unmatched int, err error) {
 		add("events.classes: "+c.Base, countVia("event", c.Base), "event classes found")
 	}
 
-	infos, err := project.Detect(app.Root, nil)
+	infos, err := detectSupported(app, nil)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -106,6 +130,32 @@ func configCheckRows(app *App) (rows [][]string, unmatched int, err error) {
 	if reactNative {
 		if err := reactNativeConfigRows(app, add); err != nil {
 			return nil, 0, err
+		}
+	}
+	// A lead can only be looked for where the sweep looks.
+	if reactNative && len(cfg.Sweep.Dismissed) > 0 {
+		report, err := buildSweep(app)
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, d := range uniqueDismissals(cfg.Sweep.Dismissed) {
+			n := 1
+			if slices.Contains(report.Unmatched, d) {
+				n = 0
+			}
+			detail := "leads it hides"
+			if i := slices.IndexFunc(report.Leads, func(l Lead) bool { return l.ID == d.ID }); i >= 0 && report.Leads[i].canGrow() {
+				l := report.Leads[i]
+				what, of := "leads", "direct call(s)"
+				if l.isGroup() {
+					what, of = "group", "lead(s)"
+				}
+				detail = fmt.Sprintf("%s it hides, of %d %s", what, l.Count, of)
+				if l.Dismissed == "" {
+					detail = fmt.Sprintf("%s of %d %s, open again: it had %d when dismissed", strings.TrimSuffix(what, "s"), l.Count, of, d.Count)
+				}
+			}
+			add("sweep.dismissed: "+d.Symbol+" ("+d.ID+")", n, detail)
 		}
 	}
 	if !flutter {

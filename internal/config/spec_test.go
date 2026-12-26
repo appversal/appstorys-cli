@@ -3,8 +3,11 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // The spec is edited by hand: a misspelled key must fail loudly, naming it.
@@ -117,5 +120,145 @@ wrappers:
 	}
 	if tb := cfg.Screens.RouteTables; len(tb) != 1 || tb[0].Object != "routeScreens" || tb[0].ComponentKey != "Component" {
 		t.Errorf("route_tables = %+v", tb)
+	}
+}
+
+// A named argument can hold the name in one of its properties, as a position can.
+func TestArgSpecNamedPath(t *testing.T) {
+	var a ArgSpec
+	if err := yaml.Unmarshal([]byte("event.meta.name"), &a); err != nil {
+		t.Fatal(err)
+	}
+	if a.Named != "event" || a.Path != "meta.name" || a.Position != nil {
+		t.Errorf("got %+v", a)
+	}
+	out, err := yaml.Marshal(a)
+	if err != nil || strings.TrimSpace(string(out)) != "event.meta.name" {
+		t.Errorf("got %q, %v", out, err)
+	}
+}
+
+// Saving decisions edits one section: the rest of a hand-written file stays as
+// it was, to the byte.
+func TestWriteSweepKeepsTheRest(t *testing.T) {
+	before := "# my spec\nversion:   1\n\nrules:\n    dynamic-name: 'off'   # ours\n\n\n# the link\nlink:\n    app_id: \"a1\"\n"
+	after := "\n# what we name things\nnaming: {events: snake_case}\n"
+	one := SweepConfig{Dismissed: []DismissedLead{{ID: "3f9a1c7e", Kind: "tracker", Symbol: "Page", Reason: "splash"}}}
+	two := SweepConfig{Dismissed: append(one.Dismissed, DismissedLead{ID: "0badcafe", Kind: "tracker", Symbol: "Other", Reason: "two\n# lines"})}
+	written := "# Written by `appstorys-cli sweep dismiss`. Commit it, so nobody has to look at these again. Put notes in reason: comments in here are not kept.\nsweep:\n"
+	lf := func(s string) string { return s }
+	crlf := func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
+	cut := func(s string) string { return strings.TrimSuffix(s, "\n") }
+	for _, tc := range []struct {
+		name  string
+		shape func(string) string
+	}{
+		{"LF", lf}, {"CRLF", crlf}, {"no final newline", cut},
+		{"CRLF, no final newline", func(s string) string { return strings.TrimSuffix(crlf(s), "\r\n") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), ".appstorys-cli.yaml")
+			read := func() string {
+				t.Helper()
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(data)
+			}
+			write := func(s SweepConfig) {
+				t.Helper()
+				if err := WriteSweep(path, s); err != nil {
+					t.Fatal(err)
+				}
+				cfg, err := Load(LoadOptions{ExplicitPath: path})
+				if err != nil {
+					t.Fatalf("%v:\n%s", err, read())
+				}
+				if !reflect.DeepEqual(cfg.Sweep, s) {
+					t.Errorf("sweep = %+v, want %+v in:\n%q", cfg.Sweep, s, read())
+				}
+			}
+			orig := tc.shape(before + after)
+			if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			// Appended, changed and removed again.
+			write(one)
+			if got := read(); !strings.HasPrefix(got, orig) || !strings.Contains(strings.ReplaceAll(got, "\r\n", "\n"), written) {
+				t.Errorf("appending changed what was there:\n%q", got)
+			}
+			if strings.Contains(orig, "\r\n") && strings.Count(read(), "\n") != strings.Count(read(), "\r\n") {
+				t.Errorf("mixed line ends:\n%q", read())
+			}
+			if strings.HasSuffix(read(), "\n") != strings.HasSuffix(orig, "\n") {
+				t.Errorf("final newline changed:\n%q", read())
+			}
+			write(two)
+			write(SweepConfig{})
+			if got := read(); got != orig {
+				t.Errorf("removing left:\n%q\nwant\n%q", got, orig)
+			}
+
+			// In the middle of the file.
+			if err := os.WriteFile(path, []byte(tc.shape(before+"sweep:\n  dismissed:\n    - {id: x, kind: tracker, symbol: A, reason: r}\n"+after)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			write(two)
+			head, tail, _ := strings.Cut(tc.shape(before+"sweep:\n\x00"+after), "\x00")
+			if got := read(); !strings.HasPrefix(got, head) || !strings.HasSuffix(got, tail) {
+				t.Errorf("replacing changed the rest:\n%q", got)
+			}
+			write(SweepConfig{})
+			if got := read(); got != orig {
+				t.Errorf("removing from the middle left:\n%q\nwant\n%q", got, orig)
+			}
+
+			// link shares the writer.
+			if err := WriteLink(path, LinkConfig{AppID: "a2"}); err != nil {
+				t.Fatal(err)
+			}
+			want := strings.Replace(orig, `app_id: "a1"`, "app_id: a2", 1)
+			want = strings.Replace(want, "    app_id: a2", "  app_id: a2", 1)
+			if got := read(); got != want {
+				t.Errorf("WriteLink left:\n%q\nwant\n%q", got, want)
+			}
+		})
+	}
+}
+
+// A file the section can't be cut out of is left alone.
+func TestWriteSweepRefuses(t *testing.T) {
+	for _, orig := range []string{"{version: 1}\n", "version: 1\n...\n", "- a\n"} {
+		path := filepath.Join(t.TempDir(), ".appstorys-cli.yaml")
+		if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := WriteSweep(path, SweepConfig{Dismissed: []DismissedLead{{ID: "a"}}})
+		data, _ := os.ReadFile(path)
+		if err == nil || string(data) != orig {
+			t.Errorf("%q: err = %v, file = %q", orig, err, data)
+		}
+	}
+}
+
+// IDs are hex, so some look like numbers: they stay the same text.
+func TestDismissedIDsStayText(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".appstorys-cli.yaml")
+	var want SweepConfig
+	for _, id := range []string{"12345678", "00000001", "1234e567"} {
+		want.Dismissed = append(want.Dismissed, DismissedLead{ID: id, Kind: "tracker", Symbol: "A", Reason: "r"})
+	}
+	if err := WriteSweep(path, want); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(LoadOptions{Root: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cfg.Sweep, want) {
+		t.Errorf("sweep = %+v, want %+v", cfg.Sweep, want)
 	}
 }

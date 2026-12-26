@@ -1,7 +1,10 @@
 package dart
 
 import (
+	"regexp"
+	"slices"
 	"strings"
+	"unicode"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
@@ -97,30 +100,110 @@ func methodSignatureName(methodSig *sitter.Node, src []byte) string {
 }
 
 // LocateImport reports where a new `import 'uri';` directive goes and whether
-// uri is already imported. The insert point is the end of the file's last
-// directive (import, export, part or library); with no directive it is the
-// start of the file. snippet is the directive text to insert there, with the
-// line breaks that position needs.
-func LocateImport(tree *sitter.Tree, src []byte, uri string) (insertAt int, snippet string, present bool) {
+// uri is already imported, under its own names. The insert point is the end of
+// the file's last import or export (or its library directive), which parts must
+// follow; with none it is before the first part, or the start of the file.
+// snippet is the directive text to insert there, with the line breaks that
+// position needs.
+//
+// An import under a prefix (`as sdk`), or one whose show or hide leaves name
+// out, doesn't count: the calls the CLI writes use name on its own.
+func LocateImport(tree *sitter.Tree, src []byte, uri, name string) (insertAt int, snippet string, present bool) {
 	directive := "import '" + uri + "';"
-	last := -1
+	last, part := -1, -1
 	for _, child := range namedChildren(tree.RootNode()) {
 		switch child.Kind() {
 		case "import_or_export":
 			if imp := findChildKind(child, "library_import"); imp != nil {
-				if u := firstDescendantKind(imp, "configurable_uri"); u != nil && unquoteDart(u.Utf8Text(src)) == uri {
+				if u := firstDescendantKind(imp, "configurable_uri"); u != nil && unquoteDart(u.Utf8Text(src)) == uri && importsName(string(src[u.EndByte():imp.EndByte()]), name) {
 					return 0, "", true
 				}
 			}
 			last = int(child.EndByte())
-		case "library_name", "part_directive", "part_of_directive":
+		case "library_name":
 			last = int(child.EndByte())
+		case "part_directive":
+			if part < 0 {
+				part = int(child.StartByte())
+			}
 		}
 	}
-	if last < 0 {
-		return 0, directive + "\n\n", false
+	switch {
+	case last >= 0:
+		return last, "\n" + directive, false
+	case part >= 0:
+		return part, directive + "\n\n", false
 	}
-	return last, "\n" + directive, false
+	return 0, directive + "\n\n", false
+}
+
+var (
+	importPrefix     = regexp.MustCompile(`\bas\s+(\w+)`)
+	importCombinator = regexp.MustCompile(`\b(show|hide)\s+([\w$]+(?:\s*,\s*[\w$]+)*)`)
+)
+
+// importsName reports whether an import directive, given what follows its URI,
+// makes name available as it is.
+func importsName(rest, name string) bool {
+	if importPrefix.MatchString(rest) {
+		return false
+	}
+	for _, m := range importCombinator.FindAllStringSubmatch(rest, -1) {
+		listed := slices.Contains(strings.FieldsFunc(m[2], func(r rune) bool { return r == ',' || unicode.IsSpace(r) }), name)
+		if listed != (m[1] == "show") {
+			return false
+		}
+	}
+	return true
+}
+
+// Directive is an import or export of a library.
+type Directive struct {
+	Export bool
+	URI    string
+	rest   string // what follows the URI
+}
+
+// Brings reports whether the directive makes name, which its library has,
+// available as it is.
+func (d Directive) Brings(name string) bool { return importsName(d.rest, name) }
+
+// Directives are the file's imports and exports.
+func Directives(tree *sitter.Tree, src []byte) []Directive {
+	var out []Directive
+	for _, child := range namedChildren(tree.RootNode()) {
+		if child.Kind() != "import_or_export" {
+			continue
+		}
+		if u := firstDescendantKind(child, "configurable_uri"); u != nil {
+			out = append(out, Directive{
+				Export: findChildKind(child, "library_export") != nil,
+				URI:    unquoteDart(u.Utf8Text(src)),
+				rest:   string(src[u.EndByte():child.EndByte()]),
+			})
+		}
+	}
+	return out
+}
+
+// PartOf reports whether the file is part of a library, whose imports it uses
+// and which it can't add to.
+func PartOf(tree *sitter.Tree) bool {
+	return findChildKind(tree.RootNode(), "part_of_directive") != nil
+}
+
+// Parts are the URIs of the file's part directives.
+func Parts(tree *sitter.Tree, src []byte) []string {
+	var out []string
+	for _, child := range namedChildren(tree.RootNode()) {
+		if child.Kind() != "part_directive" {
+			continue
+		}
+		if u := firstDescendantKind(child, "uri"); u != nil {
+			out = append(out, unquoteDart(u.Utf8Text(src)))
+		}
+	}
+	return out
 }
 
 // LocateMainStatementAfter returns where a new statement goes in the top-level

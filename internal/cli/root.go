@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -30,6 +31,7 @@ func NewRootCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			root := followLink(root)
 			cfg, err := config.Load(config.LoadOptions{
 				Root:         root,
 				ExplicitPath: cfgPath,
@@ -67,14 +69,30 @@ func NewRootCmd() *cobra.Command {
 	cmd.AddCommand(newEventsCmd())
 	cmd.AddCommand(newDoctorCmd())
 	cmd.AddCommand(newStatusCmd())
+	cmd.AddCommand(newSweepCmd())
 	cmd.AddCommand(newLinkCmd())
 	cmd.AddCommand(newUnlinkCmd())
 	cmd.AddCommand(newVerifyCmd())
+	cmd.AddCommand(newSetupCmd())
 	cmd.AddCommand(newInitCmd())
 	cmd.AddCommand(newIntegrateCmd())
 	cmd.AddCommand(newSkillCmd())
 
 	return cmd
+}
+
+// followLink is the folder root points to when it is itself a symlink: walking
+// the link finds no files, so unchecked code would look clean. A broken link is
+// left to fail as it is.
+func followLink(root string) string {
+	if info, err := os.Lstat(root); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return root
+	}
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return root
+	}
+	return real
 }
 
 // Execute runs the root command and returns the process exit code.

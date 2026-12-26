@@ -1,5 +1,8 @@
 platform: ios
 sdk_version: "5.0.6"
+# Its .swiftinterface was compared with 5.0.6's: the same public calls and
+# parameters (it adds two optional fields to what a campaign can carry).
+also_supported: ["5.0.7"]
 import: AppStorys_iOS
 receivers: [AppStorys]
 # Generated from the released xcframework's .swiftinterface
@@ -61,6 +64,8 @@ symbols:
     call: "*.withAppStorysOverlays"
   - concept: overlay-host
     call: AppStorys.attachOverlaysToKeyWindow
+  - concept: overlay-host
+    call: AppStorys.attachOverlays
 
   # Inline placements are SwiftUI views nested under AppStorys.
   # Widget/Milestone take a `position:`; Stories/Widgets take none.

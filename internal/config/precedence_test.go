@@ -24,8 +24,10 @@ func TestLoadDefaultsOnly(t *testing.T) {
 	if cfg.Version != 1 {
 		t.Errorf("Version = %d, want 1", cfg.Version)
 	}
-	if len(cfg.Exclude) == 0 {
-		t.Errorf("Exclude is empty, want default excludes")
+	// Listing files always skips build output; a default here would also drop
+	// source folders that share its names (src/features/build).
+	if cfg.Exclude != nil {
+		t.Errorf("Exclude = %v, want none", cfg.Exclude)
 	}
 	if cfg.Platforms != nil {
 		t.Errorf("Platforms = %v, want nil (no repo config present)", cfg.Platforms)

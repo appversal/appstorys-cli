@@ -24,12 +24,16 @@ import (
 type rnScreen struct {
 	Name     string // the name campaigns target; "" when the source doesn't settle it
 	NameExpr string // the name's source text when Name is ""
+	Shown    string // and as reports show it
 	File     string // where it's registered
 	Line     int
 	Via      string
 	CompName string // the component as the registration names it
 	Comp     *rnComponent
 	Guess    bool // see ts.Route
+	// Inner are the screens Comp shows inside it, next to content of its own
+	// (a search page with result tabs). They host the overlays.
+	Inner []string
 }
 
 // label is what reports call the screen.
@@ -51,7 +55,9 @@ type rnInventory struct {
 	Screens []rnScreen
 	// Unused are the screens left out because the app never loads the file that
 	// registers them.
-	Unused  []rnScreen
+	Unused []rnScreen
+	// Unread are registrations and route tables the CLI saw but couldn't read.
+	Unread  []rnUnread
 	Root    rnRoot
 	RootErr error
 }
@@ -59,10 +65,9 @@ type rnInventory struct {
 func (inv rnInventory) close() { inv.Index.close() }
 
 func reactNativeInventory(app *App) (rnInventory, error) {
-	adapter, _ := project.ByPlatform(project.ReactNative)
-	files, err := adapter.Files(app.Root)
+	files, err := sourceFiles(app, project.ReactNative)
 	if err != nil {
-		return rnInventory{}, fmt.Errorf("listing files: %w", err)
+		return rnInventory{}, err
 	}
 	x, err := newRNIndex(app.Root)
 	if err != nil {
@@ -74,6 +79,8 @@ func reactNativeInventory(app *App) (rnInventory, error) {
 		x.unused = x.findUnused(files, inv.Root.Mod.File)
 	}
 	inv.Screens, inv.Unused = x.screens(app, files)
+	_, tables := rnRouteHelpers(app)
+	inv.Unread = append(x.unread, x.unreadTables(files, inv.Screens, tables)...)
 	return inv, nil
 }
 
@@ -102,7 +109,7 @@ func rnRouteHelpers(app *App) (helpers []ts.RouteHelper, tables []ts.RouteTable)
 // what they show is.
 func (x *rnIndex) screens(app *App, files []string) (screens, unused []rnScreen) {
 	helpers, tables := rnRouteHelpers(app)
-	needles := []string{".Screen", "Navigator", "Navigation.registerComponent", "setLazyComponentRegistrator", "screen:"}
+	needles := []string{".Screen", "Navigator", "<Screen", "Navigation.registerComponent", "setLazyComponentRegistrator", "screen:"}
 	configured := map[string]bool{} // what the config names is meant, loaded or not
 	for _, h := range helpers {
 		needles = append(needles, h.Call)
@@ -117,9 +124,12 @@ func (x *rnIndex) screens(app *App, files []string) (screens, unused []rnScreen)
 	oldRouter := x.depends("react-navigation")
 	seen := map[string]bool{}
 	leftOut := map[string]rnScreen{}
+	x.unread = nil
+	var registered, pages []rnScreen // every registration read, and the navigators among them
 	add := func(s rnScreen) {
 		switch {
 		case s.Comp != nil && s.Comp.Navigator:
+			pages = append(pages, s)
 			return
 		case s.Comp != nil && !project.IsReactNativeAppFile(s.Comp.Mod.File):
 			return // a .web component: it never shows on a phone
@@ -165,6 +175,7 @@ func (x *rnIndex) screens(app *App, files []string) (screens, unused []rnScreen)
 			for _, r := range ts.Routes(m, helpers, tables) {
 				found = append(found, x.expand(m, r, 0)...)
 			}
+			registered = append(registered, found...)
 			isMap := slices.ContainsFunc(found, func(s rnScreen) bool { return s.Via == ts.ViaScreenMap && s.Comp != nil })
 			for _, s := range found {
 				s.Guess = s.Guess && !(isMap && s.Via == ts.ViaScreenMap)
@@ -175,6 +186,11 @@ func (x *rnIndex) screens(app *App, files []string) (screens, unused []rnScreen)
 			for _, s := range x.expoScreens(files, expoDir) {
 				add(s)
 			}
+		}
+	}
+	for _, s := range pages {
+		if page, ok := asPage(s, registered); ok {
+			add(page)
 		}
 	}
 	x.platform = "ios"
@@ -189,34 +205,6 @@ func (x *rnIndex) screens(app *App, files []string) (screens, unused []rnScreen)
 		}
 	}
 	return dropUnresolvedTwins(screens), dropUnresolvedTwins(unused)
-}
-
-// expand resolves one registration: a screen, or for a spread each entry of the
-// object it names.
-func (x *rnIndex) expand(m *ts.Module, r ts.Route, hops int) []rnScreen {
-	if !r.Spread {
-		return []rnScreen{x.screen(m, r)}
-	}
-	v, ok := x.value(m, r.Component, 0)
-	if !ok || v.Node == nil || hops > rnMaxHops {
-		return nil
-	}
-	var out []rnScreen
-	if v.Node.Kind() == "ternary_expression" { // `...(TRUCKS ? { Trucks } : {})`
-		for _, side := range []string{"consequence", "alternative"} {
-			r.Component = v.Node.ChildByFieldName(side)
-			out = append(out, x.expand(v.Mod, r, hops+1)...)
-		}
-		return out
-	}
-	if v.Node.Kind() != "object" {
-		return nil
-	}
-	for _, e := range ts.EntryRoutes(v.Mod, v.Node, r.Via) {
-		e.Guess = r.Guess
-		out = append(out, x.expand(v.Mod, e, hops+1)...)
-	}
-	return out
 }
 
 // dropUnresolvedTwins removes a row whose component wasn't found on one
@@ -245,38 +233,12 @@ func otherPlatform(p string) string {
 	return "ios"
 }
 
-func (x *rnIndex) screen(m *ts.Module, r ts.Route) rnScreen {
-	s := rnScreen{Name: r.Name, File: m.File, Line: r.Line, Via: r.Via, Guess: r.Guess, CompName: componentLabel(m, r.Component)}
-	if s.Name == "" && r.NameNode != nil {
-		if v, ok := x.stringValue(m, r.NameNode, 0); ok {
-			s.Name = v
-		} else {
-			s.NameExpr = m.Text(r.NameNode)
-		}
-	}
-	n := r.Component
-	if v, ok := x.value(m, n, 0); ok && v.Node != nil {
-		switch {
-		case r.Loader && ts.IsFunction(v.Node):
-			m, n = v.Mod, ts.LazyValue(v.Node, v.Mod.Src)
-		case v.Node.Kind() == "object": // `export const Boot = { screen: BootScreen }`
-			if screen := ts.ScreenOf(v.Node, v.Mod.Src); screen != nil {
-				m, n = v.Mod, screen
-			}
-		}
-	}
-	if c, ok := x.component(m, n, 0); ok {
-		s.Comp = &c
-	}
-	return s
-}
-
 // componentLabel is the component's name as written at its registration.
 func componentLabel(m *ts.Module, n *sitter.Node) string {
 	n = ts.Unwrap(n)
 	switch n.Kind() {
 	case "identifier", "member_expression", "shorthand_property_identifier":
-		return m.Text(n)
+		return shownSource(m, n, nil)
 	}
 	last := ""
 	ts.Walk(n, func(c *sitter.Node) bool { // withX(require('@screens/about').default)
@@ -408,6 +370,9 @@ func (x *rnIndex) expoScreens(files []string, dir string) []rnScreen {
 			continue // not a route: Expo ignores a file with no default export
 		}
 		if v, ok := x.exported(m, "default", 0); ok && v.Node != nil {
+			if v.Node.Kind() == "object" {
+				continue // `module.exports = { helper }`: not a component either
+			}
 			if c, ok := x.component(v.Mod, v.Node, 0); ok {
 				if c.Name == "" {
 					c.Name = v.Name

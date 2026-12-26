@@ -363,7 +363,7 @@ import Device from './device';
 	if len(b) != 2 {
 		t.Fatalf("B has %d edits, want 2", len(b))
 	}
-	picked := withWrapperSetup(all, all[b[0]:b[1]+1])
+	picked, _ := filterSuggestions(all, "", 0, all[b[0]].ID)
 	if len(picked) != 3 {
 		t.Errorf("picking B gives %d edits, want its 2 and the import", len(picked))
 	}
@@ -393,10 +393,11 @@ func TestRNStatusCatchesBrokenUsage(t *testing.T) {
 		"index.js":     "import { AppRegistry } from 'react-native';\nimport App from './App';\nAppRegistry.registerComponent('a', () => App);\n",
 	}
 	for name, tc := range map[string]struct{ app, id, reason string }{
-		"no import":        {"export default function App() { useEffect(() => { AppStorys.initialize(a.b, a.c); }, []); return <View />; }\n", "sdk.import", "isn't imported"},
-		"default import":   {"import AppStorys from '@appstorys/appstorys-react-native';\nexport default function App() { useEffect(() => { AppStorys.initialize('a', 'b'); }, []); return <View />; }\n", "sdk.import", "no default export"},
-		"too few args":     {"import { AppStorys } from '@appstorys/appstorys-react-native';\nexport default function App() { useEffect(() => { AppStorys.initialize('key'); }, []); return <View />; }\n", "init.arguments", "SDK 5.0.2 takes initialize(appId, accountId"},
-		"undefined values": {"import { AppStorys } from '@appstorys/appstorys-react-native';\nexport default function App() { useEffect(() => { AppStorys.initialize(APP, ACCOUNT); }, []); return <View />; }\n", "init.arguments", "APP isn't defined"},
+		"no import":                  {"export default function App() { useEffect(() => { AppStorys.initialize(a.b, a.c); }, []); return <View />; }\n", "sdk.import", "isn't imported"},
+		"default import":             {"import AppStorys from '@appstorys/appstorys-react-native';\nexport default function App() { useEffect(() => { AppStorys.initialize('a', 'b'); }, []); return <View />; }\n", "sdk.import", "no default export"},
+		"default import, other name": {"import Story from '@appstorys/appstorys-react-native';\nexport default function App() { useEffect(() => { Story.initialize('a', 'b'); }, []); return <View />; }\n", "sdk.import", "no default export"},
+		"too few args":               {"import { AppStorys } from '@appstorys/appstorys-react-native';\nexport default function App() { useEffect(() => { AppStorys.initialize('key'); }, []); return <View />; }\n", "init.arguments", "SDK 5.0.2 takes initialize(appId, accountId"},
+		"undefined values":           {"import { AppStorys } from '@appstorys/appstorys-react-native';\nexport default function App() { useEffect(() => { AppStorys.initialize(APP, ACCOUNT); }, []); return <View />; }\n", "init.arguments", "APP isn't defined"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			files := map[string]string{"App.tsx": tc.app}

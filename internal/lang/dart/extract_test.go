@@ -91,7 +91,7 @@ const tag = ValueKey<String>('tooltip_one');
 		t.Errorf("placements = %+v, want one widgets() at widget_one", placements)
 	}
 
-	tags := byKind["tag"]
+	tags := byKind["widget-key"]
 	if len(tags) != 1 || tags[0].Name != "tooltip_one" {
 		t.Errorf("tags = %+v, want one tooltip_one", tags)
 	}

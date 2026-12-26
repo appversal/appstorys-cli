@@ -8,9 +8,19 @@ version: 1
 #   entry: bootstrap                  # function the call goes in: main, bootstrap, AppBootstrap.run
 #   after: "await Firebase.initializeApp("   # put it after the first statement containing this
 #   token_expr: Env.appstorysKey      # the API key, read your way (envied, dotenv, flavor config)
-#   user_id_expr: currentUser.id      # the signed-in user's id, if known where init runs
+#   user_id_expr: currentUser.id      # the signed-in user's id, if known where init runs (not Android)
+#   key_confirmed: true               # you have set the API key where init reads it, in every
+#                                     #   build. The CLI doesn't look, so status waits for your word
 #   app_id_expr: Env.appstorysAppId   # SDKs before 5.0.4 only
 #   account_id_expr: Env.appstorysAccountId
+
+# --- What the CLI reads ------------------------------------------------------
+# platforms: [ios]                    # only these: android, flutter, react-native, ios
+# include: [Sources, "lib/**/*.dart"] # only source files here: paths from the app's root, or a bare
+#                                     #   name for a file or folder anywhere
+# exclude: [Sources/Legacy, "*.g.dart"]   # and none of these; exclude wins
+# integrate:
+#   min_confidence: 0.6               # leave out less certain suggestions (--min-confidence wins)
 
 # --- Screens: what counts as a screen, and what it's called -----------------
 # screens:
@@ -53,3 +63,12 @@ version: 1
 # receivers: [App.appStorys]          # other names your code uses for the SDK singleton
 # rules:                              # override a lint rule's severity: error | warning | info | off
 #   pii-property: error
+
+# --- Sweep: leads you read and decided to leave ------------------------------
+# sweep:                              # written by `appstorys-cli sweep dismiss <id> --reason "..."`
+#   dismissed:
+#     - id: 3f9a1c7e                  # only the id is matched
+#       kind: screen-elsewhere
+#       symbol: SplashScreen
+#       reason: shown for under a second at launch
+#       # count: 12                   # for a group: it comes back when it has more leads

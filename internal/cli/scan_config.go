@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/appversal/appstorys-cli/internal/config"
@@ -54,7 +56,7 @@ func argRef(a config.ArgSpec) *symbols.ArgRef {
 	if !a.IsSet() {
 		return nil
 	}
-	return &symbols.ArgRef{Positional: a.Position, Named: a.Named}
+	return &symbols.ArgRef{Positional: a.Position, Named: a.Named, Path: a.Path}
 }
 
 // configHelperEnclosings are the Enclosing names of the declared wrappers'
@@ -70,4 +72,30 @@ func isConfigHelperBody(cfg config.Config, s extract.CallSite) bool {
 		}
 	}
 	return false
+}
+
+// explainWrappers says why a declared helper's call has no name when its entry
+// points at an argument the call doesn't have.
+func explainWrappers(sites []extract.CallSite, cfg config.Config) {
+	for i := range sites {
+		s := &sites[i]
+		if !s.Dynamic || s.NameExpr != "" || s.Unread != "" {
+			continue
+		}
+		for _, w := range cfg.Wrappers {
+			if s.Via != w.Name && !slices.ContainsFunc(w.Receivers, func(r string) bool { return s.Via == strings.TrimSpace(r)+"."+w.Method }) {
+				continue
+			}
+			s.Fix = "correct name_arg of its wrappers entry in .appstorys-cli.yaml"
+			switch {
+			case !w.NameArg.IsSet():
+				s.Unread, s.Fix = "its wrappers entry in .appstorys-cli.yaml has no name_arg", "add it, the event name's position (0) or parameter name (event)"
+			case w.NameArg.Position != nil:
+				s.Unread = "no argument " + strconv.Itoa(*w.NameArg.Position) + " was found in the call"
+			default:
+				s.Unread = "no argument " + w.NameArg.Named + " was found in the call"
+			}
+			break
+		}
+	}
 }

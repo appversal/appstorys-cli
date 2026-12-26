@@ -123,7 +123,7 @@ func checkFlutterInit(sites []extract.CallSite, inv flutterInventory, entryKey s
 		}
 	}
 	if len(inits) == 0 {
-		return DoctorResult{Check: "init", Screen: "-", File: "-", Status: "fail: no init call found"}
+		return DoctorResult{Check: "init", Screen: "-", File: "-", Status: noInitCall}
 	}
 	if len(inits) > 1 {
 		return DoctorResult{Check: "init", Screen: "-", File: inits[0].File, Line: inits[0].Line,
@@ -382,12 +382,10 @@ func (inv flutterInventory) resolveScreen(name, fromFile string) (sc screenClass
 func flutterInventoryFor(app *App) (flutterInventory, error) {
 	var inv flutterInventory
 
-	adapter, _ := project.ByPlatform(project.Flutter)
-	files, err := adapter.Files(app.Root)
+	files, err := allSourceFiles(app, project.Flutter)
 	if err != nil {
-		return inv, fmt.Errorf("listing files: %w", err)
+		return inv, err
 	}
-	inv.Files = files
 	inv.Imports = map[string][]string{}
 	inv.Functions = map[string]string{}
 	inv.MainCalls = map[string][]string{}
@@ -409,11 +407,18 @@ func flutterInventoryFor(app *App) (flutterInventory, error) {
 		if err != nil {
 			return inv, fmt.Errorf("parsing %s: %w", rel, err)
 		}
+		inv.Classes = append(inv.Classes, dart.Classes(tree, data, rel)...)
+		inv.Imports[rel] = resolveDartImports(dart.ImportURIs(tree, data), rel, pkg)
+		if !selected(app, rel) {
+			// Known, so that a route to a widget here isn't taken for one
+			// that's missing, and otherwise left alone.
+			tree.Close()
+			continue
+		}
+		inv.Files = append(inv.Files, rel)
 		if tree.RootNode().HasError() {
 			inv.Unparsed = append(inv.Unparsed, rel)
 		}
-		inv.Classes = append(inv.Classes, dart.Classes(tree, data, rel)...)
-		inv.Imports[rel] = resolveDartImports(dart.ImportURIs(tree, data), rel, pkg)
 		found := append(dart.MaterialAppRoutes(tree, data), dart.GoRoutes(tree, data)...)
 		found = append(found, dart.PageRoutes(tree, data, helpers)...)
 		found = append(found, dart.AnnotatedClasses(tree, data, "RoutePage")...)
@@ -446,7 +451,10 @@ func flutterInventoryFor(app *App) (flutterInventory, error) {
 		}
 		tree.Close()
 	}
-	inv.Routes = inv.selectScreens(app.Config.Screens)
+	inv.Routes = slices.DeleteFunc(inv.selectScreens(app.Config.Screens), func(r dart.Route) bool {
+		return slices.ContainsFunc(inv.Classes, func(c dart.ClassInfo) bool { return c.Name == r.WidgetName && !selected(app, c.File) }) &&
+			!slices.ContainsFunc(inv.Classes, func(c dart.ClassInfo) bool { return c.Name == r.WidgetName && selected(app, c.File) })
+	})
 	return inv, nil
 }
 

@@ -3,6 +3,7 @@ package project
 import (
 	"encoding/json"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -210,7 +211,7 @@ func versionParts(v string) []versionPart {
 // workspacePins reads the versions a project's workspace pinned, as packages
 // in their own right: the reference is unreadable, the pin is not.
 func workspacePins(root, pbxprojRel string) []SwiftPackage {
-	rel := filepath.Join(filepath.Dir(pbxprojRel), xcodeResolvedFile)
+	rel := path.Join(path.Dir(pbxprojRel), xcodeResolvedFile)
 	data, err := os.ReadFile(filepath.Join(root, rel))
 	if err != nil {
 		return nil
@@ -324,7 +325,7 @@ func ReadPackageResolved(data []byte) []ResolvedPin {
 // the given repository name. A pin that matches but carries no version (a
 // branch or revision pin) is not an answer.
 func resolvedPin(root, pbxprojRel, name string) (version, file string, line int, ok bool) {
-	rel := filepath.Join(filepath.Dir(pbxprojRel), xcodeResolvedFile)
+	rel := path.Join(path.Dir(pbxprojRel), xcodeResolvedFile)
 	data, err := os.ReadFile(filepath.Join(root, rel))
 	if err != nil {
 		return "", "", 0, false

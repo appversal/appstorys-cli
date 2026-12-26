@@ -17,16 +17,21 @@ import (
 // DoctorResult is one row of `doctor`'s CHECK/SCREEN/FILE:LINE/TRACKED
 // AS/OVERLAY/STATUS table, per the spec's F6 output.
 type DoctorResult struct {
-	Check     string // "init" | "screen"; on React Native also "sdk-import" | "init-arguments" | "requirements", for failures only, and "unused-screens"
+	Check     string // "init" | "screen"; "overlay-host", "package-screens" and, with --run, "run" (iOS); "init-arguments" | "sdk-import" | "sdk-dependency" (iOS), for problems only; on React Native also "requirements", for failures only, and "unused-screens"
 	Screen    string // "-" for the init check
 	File      string
 	Line      int
 	TrackedAs string // literal screen name, "<dynamic>", or "-"
 	Overlay   string // "root" | "missing" | "-"
-	Status    string // "pass" | "fail: <reason>" | "warn: heuristic: <reason>" | "info: <reason>"
+	Status    string // "pass" | "fail: <reason>" | "warn: heuristic: <reason>" | "warn: run: <reason>" (the run showed nothing: not a pass) | "info: <reason>"
 	// Note says why integrate can't make this screen's edit, when it can't.
 	Note string `json:",omitempty"`
+	// ScreenBy says what made this type a screen (iOS).
+	ScreenBy string `json:",omitempty"`
 }
+
+// noInitCall is the init row of an app without one.
+const noInitCall = "fail: no init call found"
 
 // doctorAndroid runs the spec's F6 checks for Android: init at the
 // entry point, and screen tracking + overlay host per screen.
@@ -77,7 +82,7 @@ func checkInit(manifest androidxml.ManifestInfo, classes []kotlin.ClassInfo, sit
 		}
 	}
 	if len(inits) == 0 {
-		return DoctorResult{Check: "init", Screen: "-", File: "-", Status: "fail: no init call found"}
+		return DoctorResult{Check: "init", Screen: "-", File: "-", Status: noInitCall}
 	}
 	if len(inits) > 1 {
 		return DoctorResult{Check: "init", Screen: "-", File: inits[0].File, Line: inits[0].Line,
@@ -210,10 +215,11 @@ func findManifest(root string) (string, error) {
 }
 
 func allKotlinClasses(app *App) ([]kotlin.ClassInfo, error) {
-	adapter, _ := project.ByPlatform(project.Android)
-	files, err := adapter.Files(app.Root)
+	// All of them: the manifest names activities, and one in a file the config
+	// leaves out isn't missing.
+	files, err := allSourceFiles(app, project.Android)
 	if err != nil {
-		return nil, fmt.Errorf("listing files: %w", err)
+		return nil, err
 	}
 
 	pool, err := parse.NewPool(kotlin.Language(), 0)

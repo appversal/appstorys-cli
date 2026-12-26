@@ -232,6 +232,7 @@ func TestSymbolMapMatchesInterface(t *testing.T) {
 		`AppStorys.shared.trackEvents(eventType: "e", campaignId: "c", metadata: ["a": "b"])`,
 		`HomeView().withAppStorysOverlays()`,
 		`AppStorys.attachOverlaysToKeyWindow()`,
+		`AppStorys.attachOverlays(to: scene)`,
 		`AppStorys.Widget(position: "p")`,
 		`AppStorys.Widgets()`,
 		`AppStorys.Milestone(position: "p")`,

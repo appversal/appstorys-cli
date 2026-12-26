@@ -25,22 +25,26 @@ var containerControllers = map[string]bool{
 
 // doctorSwift runs the spec's F6 checks for iOS.
 //
-// Screen discovery covers the spec's UIKit row — every UIViewController
-// subclass that isn't a container controller — and SwiftUI screens: a View
-// whose body holds a navigation container (a tab or window root) or sets its
-// own .navigationTitle (a destination). Destinations that do neither
-// (a sheet with no title, a NavigationLink to a bare view) are not seen.
-//
-// Tracking and overlay-host correlation is at file granularity, the same
-// heuristic the Android side uses.
+// See swiftScreens for what counts as a screen and as tracking one.
 func doctorSwift(app *App, sites []extract.CallSite) ([]DoctorResult, error) {
 	classes, err := allSwiftClasses(app)
 	if err != nil {
 		return nil, err
 	}
 	results := []DoctorResult{checkInitSwift(classes, sites)}
-	results = append(results, checkScreensSwift(classes, sites, anyKind(sites, "overlay-host"))...)
-	results = append(results, checkOverlayHostSwift(sites))
+	screens, hidden, err := swiftScreens(app, sites)
+	if err != nil {
+		return nil, err
+	}
+	results = append(results, checkScreensSwift(screens, anyKind(sites, "overlay-host"))...)
+	host := checkOverlayHostSwift(sites)
+	if host.Note, err = iosOverlayStep(app, sites); err != nil {
+		return nil, err
+	}
+	results = append(results, host)
+	if len(hidden) > 0 {
+		results = append(results, DoctorResult{Check: packageScreensCheck, Screen: "-", File: "-", TrackedAs: "-", Overlay: "-", Status: "info: " + packageScreensNote(hidden)})
+	}
 	return results, nil
 }
 
@@ -56,7 +60,7 @@ func checkInitSwift(classes []swift.ClassInfo, sites []extract.CallSite) DoctorR
 	}
 	switch {
 	case len(inits) == 0:
-		return DoctorResult{Check: "init", Screen: "-", File: "-", Status: "fail: no init call found"}
+		return DoctorResult{Check: "init", Screen: "-", File: "-", Status: noInitCall}
 	case len(inits) > 1:
 		return DoctorResult{Check: "init", Screen: "-", File: inits[0].File, Line: inits[0].Line,
 			Status: fmt.Sprintf("fail: %d init calls found, expected exactly one", len(inits))}
@@ -98,66 +102,48 @@ func checkInitSwift(classes []swift.ClassInfo, sites []extract.CallSite) DoctorR
 		Status: fmt.Sprintf("fail: init is in %s, which is neither the @main App nor the app delegate", typeName)}
 }
 
-// checkScreensSwift reports one row per screen: a UIViewController subclass
-// that isn't a container controller, or a SwiftUI view that is a screen (its
-// body holds a navigation container or sets its own .navigationTitle).
+// packageScreensCheck is the row for screens the app target never shows itself.
+const packageScreensCheck = "package-screens"
+
+func packageScreensNote(names []string) string {
+	list := strings.Join(names, ", ")
+	if n := len(names) - 5; n > 0 {
+		list = fmt.Sprintf("%s and %d more", strings.Join(names[:5], ", "), n)
+	}
+	return fmt.Sprintf("%d screen(s) are shown only by the code of your local packages or frameworks, which can't see the SDK, so they aren't tracked: %s. To track one, add AppStorys_iOS to its package and .trackAppStorysScreen to the view", len(names), list)
+}
+
+// checkScreensSwift reports one row per screen.
 //
 // Unlike Android, iOS has no per-screen overlay host — the spec wants one
 // .withAppStorysOverlays() on the root view — so the overlay column
 // reflects whether the app has a host at all, not whether this screen's
 // own file does.
-func checkScreensSwift(classes []swift.ClassInfo, sites []extract.CallSite, overlayAppWide bool) []DoctorResult {
+func checkScreensSwift(screens []swiftScreen, overlayAppWide bool) []DoctorResult {
 	var results []DoctorResult
-	for _, c := range classes {
-		if !isViewController(c, classes) && !c.SwiftUIScreen {
-			continue
+	for _, s := range screens {
+		r := DoctorResult{Check: "screen", Screen: s.Class.Name, File: s.Class.File, Line: s.Class.Line, TrackedAs: "-", Overlay: "missing", Status: "pass", ScreenBy: s.By}
+		if s.Package {
+			r.File, r.Line = s.Shown[0].File, s.Shown[0].Line
 		}
-		var tracked *extract.CallSite
-		var fallback *extract.CallSite
-		for i := range sites {
-			s := &sites[i]
-			if s.File != c.File || s.Kind != "screen" {
-				continue
-			}
-			if fallback == nil {
-				fallback = s
-			}
-			// Prefer the call that sits inside this class. Several view
-			// controllers often share one file, so file granularity alone
-			// would attribute the first screen call to every class in it.
-			if enclosingType(s.Enclosing) == c.Name {
-				tracked = s
-				break
-			}
-		}
-		if tracked == nil {
-			tracked = fallback
-		}
-
-		trackedAs := "-"
 		switch {
-		case tracked != nil && tracked.Dynamic:
-			trackedAs = "<dynamic>"
-		case tracked != nil && tracked.Name != "":
-			trackedAs = tracked.Name
+		case s.Tracked != nil && s.Tracked.Dynamic:
+			r.TrackedAs = "<dynamic>"
+		case s.Tracked != nil && s.Tracked.Name != "":
+			r.TrackedAs = s.Tracked.Name
 		}
-		overlay := "missing"
 		if overlayAppWide {
-			overlay = "root"
+			r.Overlay = "root"
 		}
-
-		status := "pass"
 		switch {
-		case tracked == nil:
-			status = "fail: not tracked"
+		case s.Tracked == nil:
+			r.Status = "fail: not tracked"
+		case len(s.Missing) > 0:
+			r.Status = fmt.Sprintf("fail: not tracked where %s:%d shows it", s.Missing[0].File, s.Missing[0].Line)
 		case !overlayAppWide:
-			status = "fail: no overlay host"
+			r.Status = "fail: no overlay host"
 		}
-
-		results = append(results, DoctorResult{
-			Check: "screen", Screen: c.Name, File: c.File, Line: c.Line,
-			TrackedAs: trackedAs, Overlay: overlay, Status: status,
-		})
+		results = append(results, r)
 	}
 	return results
 }
@@ -252,10 +238,9 @@ func splitEnclosing(enclosing string) (typeName, funcName string) {
 }
 
 func allSwiftClasses(app *App) ([]swift.ClassInfo, error) {
-	adapter, _ := project.ByPlatform(project.IOS)
-	files, err := adapter.Files(app.Root)
+	files, err := sourceFiles(app, project.IOS)
 	if err != nil {
-		return nil, fmt.Errorf("listing files: %w", err)
+		return nil, err
 	}
 
 	pool, err := parse.NewPool(swift.Language(), 0)

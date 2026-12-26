@@ -32,6 +32,10 @@ func newLinkCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			path := config.Path(app.Root, app.ConfigPath)
+			if err := config.CheckEditable(path, "link"); err != nil {
+				return &CLIError{Code: ExitUsageOrConfig, Err: err}
+			}
 
 			tok, err := api.DeviceLogin(ctx, e, func(da *oauth2.DeviceAuthResponse) {
 				url := da.VerificationURIComplete
@@ -79,7 +83,6 @@ func newLinkCmd() *cobra.Command {
 				}
 			}
 
-			path := config.Path(app.Root, app.ConfigPath)
 			if err := config.WriteLink(path, link); err != nil {
 				return &CLIError{Code: ExitUsageOrConfig, Err: err}
 			}

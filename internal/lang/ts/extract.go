@@ -95,9 +95,21 @@ func buildCallFromJSX(n *sitter.Node, src []byte) (extract.CallExpr, bool) {
 // (so `AppStorys.getInstance().foo`-style chains, if RN's SDK ever grew
 // one, would resolve the same as Kotlin's).
 func resolveParts(n *sitter.Node, src []byte) []string {
+	n = Unwrap(n)
 	switch n.Kind() {
-	case "identifier", "property_identifier":
+	case "identifier", "property_identifier", "this":
 		return []string{n.Utf8Text(src)}
+	case "subscript_expression": // AppStorys['trackEvent']
+		obj, index := n.ChildByFieldName("object"), n.ChildByFieldName("index")
+		if obj == nil || index == nil {
+			return nil
+		}
+		key, ok := LiteralReader{}.StringLiteral(index, src)
+		parts := resolveParts(obj, src)
+		if !ok || key == "" || parts == nil {
+			return nil
+		}
+		return append(parts, key)
 	case "member_expression":
 		obj := n.ChildByFieldName("object")
 		prop := n.ChildByFieldName("property")
@@ -120,6 +132,9 @@ func resolveParts(n *sitter.Node, src []byte) []string {
 		return nil
 	}
 }
+
+// EnclosingName is the function n is in, or "".
+func EnclosingName(n *sitter.Node, src []byte) string { return enclosingName(n, src) }
 
 func enclosingName(n *sitter.Node, src []byte) string {
 	for cur := n.Parent(); cur != nil; cur = cur.Parent() {

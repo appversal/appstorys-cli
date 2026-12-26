@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -64,8 +66,47 @@ type PushCheck struct {
 }
 
 // pathish matches a relative source or build file path inside a
-// free-text reason, so it can be hashed too.
-var pathish = regexp.MustCompile(`[A-Za-z0-9_.\-/]+\.(?:kt|kts|java|dart|tsx|ts|jsx|js|xml|gradle|yaml|yml|json|lock|toml)\b`)
+// free-text reason, so it can be hashed too. packagePath is a folder in one.
+var (
+	pathish     = regexp.MustCompile("[^\\s,;:'\"`]+\\.(?:kt|kts|java|dart|tsx|ts|jsx|js|mjs|cjs|xml|gradle|yaml|yml|json|lock|toml|swift|plist|pbxproj|xcodeproj|xcworkspace|resolved|xcconfig|storyboard|xib|entitlements|properties)\\b")
+	packagePath = regexp.MustCompile(`(the local package at )(.+?)(, wh)`)
+)
+
+// hidePaths gives each path in reason to hash. isFile tells one with a space in
+// it, or in brackets, from the words before it.
+func hidePaths(reason string, isFile func(string) bool, hash func(string) string) string {
+	reason = packagePath.ReplaceAllStringFunc(reason, func(s string) string {
+		m := packagePath.FindStringSubmatch(s)
+		return m[1] + hash(m[2]) + m[3]
+	})
+	var out strings.Builder
+	at := 0
+	for _, m := range pathish.FindAllStringIndex(reason, -1) {
+		if m[0] < at {
+			continue
+		}
+		start := -1
+		for i := at; i < m[1]; i++ {
+			if (i == at || strings.IndexByte(" ('\"`", reason[i-1]) >= 0) && isFile(reason[i:m[1]]) {
+				start = i
+				break
+			}
+		}
+		if start < 0 {
+			start = m[0]
+			for p := reason[start:m[1]]; p[0] == '(' && strings.Count(p, "(") > strings.Count(p, ")"); p = p[1:] {
+				start++
+			}
+		}
+		path := reason[start:m[1]]
+		if path != "Info.plist" { // every iOS app has one
+			path = hash(path)
+		}
+		out.WriteString(reason[at:start] + path)
+		at = m[1]
+	}
+	return out.String() + reason[at:]
+}
 
 func buildPushPayload(report StatusReport, appID, pathKey, actor string, git PushGit) PushPayload {
 	h := func(kind, s string) string {
@@ -86,11 +127,22 @@ func buildPushPayload(report StatusReport, appID, pathKey, actor string, git Pus
 	if p.Git.BranchHash != "" {
 		p.Git.BranchHash = h("branch", p.Git.BranchHash)
 	}
+	files := map[string]bool{}
+	for _, c := range report.Checks {
+		files[c.File] = c.File != ""
+	}
+	isFile := func(path string) bool {
+		if files[path] || report.root == "" {
+			return files[path]
+		}
+		_, err := os.Stat(filepath.Join(report.root, filepath.FromSlash(path)))
+		return err == nil
+	}
 	for _, c := range report.Checks {
 		pc := PushCheck{
 			ID: c.ID, Platform: c.Platform, Status: c.Status, Title: c.Title, Line: c.Line,
 			HasFix: c.Next != "",
-			Reason: pathish.ReplaceAllStringFunc(c.Reason, func(path string) string { return "file:" + h("path", path) }),
+			Reason: hidePaths(c.Reason, isFile, func(path string) string { return "file:" + h("path", path) }),
 		}
 		if c.File != "" {
 			pc.FileHash = h("path", c.File)

@@ -5,6 +5,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
 	"strings"
 )
 
@@ -50,6 +53,10 @@ type TargetMembership struct {
 	// AppExcluded are files inside an application target's synchronised
 	// folder that an exception set takes out of that target.
 	AppExcluded map[string]bool
+	// ModuleFiles and ModuleDirs are those of OtherFiles and OtherDirs that
+	// a framework or library target compiles: code the app can call.
+	ModuleFiles map[string]bool
+	ModuleDirs  map[string]bool
 
 	// root is where Keeps looks for local Swift packages.
 	root string
@@ -71,6 +78,8 @@ func ReadTargetMembership(root string, pbxprojRels []string) TargetMembership {
 		OtherDirs:  map[string]bool{},
 
 		AppExcluded: map[string]bool{},
+		ModuleFiles: map[string]bool{},
+		ModuleDirs:  map[string]bool{},
 		root:        root,
 		packageDirs: map[string]bool{},
 	}
@@ -98,6 +107,7 @@ func ReadTargetMembership(root string, pbxprojRels []string) TargetMembership {
 		for _, t := range targets {
 			appTarget[t.ID] = isApplication(t.ProductType)
 		}
+		out := map[string]map[string]bool{} // file -> the app targets it's taken out of
 		for _, e := range claimed {
 			// Xcode's rule for a synchronised-folder exception set: when the
 			// set's target synchronises the folder, the files it names are
@@ -109,13 +119,28 @@ func ReadTargetMembership(root string, pbxprojRels []string) TargetMembership {
 			case e.Added:
 				m.OtherFiles[e.Path] = true
 			case app:
-				m.AppExcluded[e.Path] = true
+				if out[e.Path] == nil {
+					out[e.Path] = map[string]bool{}
+				}
+				out[e.Path][e.TargetID] = true
 			}
+		}
+		for file, from := range out {
+			m.AppExcluded[file] = !slices.ContainsFunc(targets, func(t xcodeTarget) bool {
+				return appTarget[t.ID] && !from[t.ID] && slices.ContainsFunc(t.SourceDirs, func(dir string) bool { return strings.HasPrefix(file, dir+"/") })
+			})
 		}
 		for _, t := range targets {
 			app := isApplication(t.ProductType)
 			if t.ProductType == "" {
 				continue
+			}
+			module := strings.Contains(t.ProductType, ".framework") || strings.Contains(t.ProductType, ".library")
+			for _, src := range t.Sources {
+				m.ModuleFiles[src] = m.ModuleFiles[src] || module
+			}
+			for _, dir := range t.SourceDirs {
+				m.ModuleDirs[dir] = m.ModuleDirs[dir] || module
 			}
 			for _, src := range t.Sources {
 				if app {
@@ -163,6 +188,24 @@ func (m TargetMembership) Keeps(rel string) bool {
 		return false
 	}
 	return !m.inLocalPackage(rel)
+}
+
+// Module reports whether rel is code of the app's own modules that Keeps drops:
+// a framework's, or a local Swift package's. An app extension's or a test
+// bundle's isn't.
+func (m TargetMembership) Module(rel string) bool {
+	if m.Keeps(rel) {
+		return false
+	}
+	if m.ModuleFiles[rel] {
+		return true
+	}
+	for dir, is := range m.ModuleDirs {
+		if is && strings.HasPrefix(rel, dir+"/") {
+			return true
+		}
+	}
+	return !m.OtherFiles[rel] && !underAny(m.OtherDirs, rel) && m.inLocalPackage(rel)
 }
 
 // inLocalPackage reports whether rel sits under a directory, below the root,
@@ -696,4 +739,77 @@ func PBXFilePath(src, rel, fileRefID string) (string, bool) {
 		return joinRel(projectDir, name), true
 	}
 	return "", false
+}
+
+// PBXAppTargetsCompiling returns the ids of the application targets of the
+// project at rel that compile any of files, all root-relative, in id order.
+func PBXAppTargetsCompiling(root, rel string, files ...string) []string {
+	targets, exceptions, err := readXcodeTargets(root, rel)
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	for _, t := range targets {
+		if !isApplication(t.ProductType) {
+			continue
+		}
+		if slices.ContainsFunc(files, func(file string) bool {
+			within := func(dir string) bool {
+				return dir == "" || dir == "." || file == dir || strings.HasPrefix(file, dir+"/")
+			}
+			compiles := slices.Contains(t.Sources, file) || slices.ContainsFunc(t.SourceDirs, within)
+			for _, e := range exceptions {
+				if e.TargetID == t.ID && within(e.Path) {
+					compiles = e.Added
+				}
+			}
+			return compiles
+		}) {
+			ids = append(ids, t.ID)
+		}
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// PBXScriptPhase is a build phase that runs a script.
+type PBXScriptPhase struct {
+	Name    string
+	Shell   string // the program that runs Script
+	Script  string
+	Outputs []string // the paths it says it writes
+	Targets []string // ids of the targets that have it
+}
+
+var (
+	pbxShellScriptRe = regexp.MustCompile(`shellScript\s*=\s*"((?:[^"\\]|\\(?s:.))*)"`)
+	pbxUnescape      = strings.NewReplacer(`\n`, "\n", `\t`, "\t", `\"`, `"`, `\\`, `\`)
+)
+
+// PBXScriptPhases returns the project's script build phases, in id order.
+func PBXScriptPhases(src string) []PBXScriptPhase {
+	objs := parsePBXObjects(src)
+	var ids []string
+	for id, o := range objs {
+		if o.isa == "PBXShellScriptBuildPhase" {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	var out []PBXScriptPhase
+	for _, id := range ids {
+		p := PBXScriptPhase{Name: objs[id].attrs["name"], Shell: objs[id].attrs["shellPath"], Script: objs[id].attrs["shellScript"], Outputs: objs[id].lists["outputPaths"]}
+		// The parsed value has lost its line breaks.
+		if m := pbxShellScriptRe.FindStringSubmatch(objs[id].body); m != nil {
+			p.Script = pbxUnescape.Replace(m[1])
+		}
+		for t, o := range objs {
+			if slices.Contains(o.lists["buildPhases"], id) {
+				p.Targets = append(p.Targets, t)
+			}
+		}
+		sort.Strings(p.Targets)
+		out = append(out, p)
+	}
+	return out
 }

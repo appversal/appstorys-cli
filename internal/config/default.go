@@ -5,13 +5,5 @@ package config
 func Default() Config {
 	return Config{
 		Version: 1,
-		Exclude: []string{
-			"**/node_modules/**",
-			"**/.dart_tool/**",
-			"**/Pods/**",
-			"**/build/**",
-			"**/generated/**",
-			"**/.git/**",
-		},
 	}
 }

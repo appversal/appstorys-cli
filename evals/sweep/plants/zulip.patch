@@ -1,0 +1,422 @@
+diff --git a/package.json b/package.json
+index 59cfad8..70dd26b 100644
+--- a/package.json
++++ b/package.json
+@@ -55,7 +55,7 @@
+     "lodash.omit": "^4.5.0",
+     "lodash.union": "^4.6.0",
+     "lodash.uniq": "^4.5.0",
+-    "react": "17.0.2",
++    "react": "18.2.0",
+     "react-intl": "5.24.6",
+     "react-native": "zulip/react-native#b7b2f6c22",
+     "react-native-document-picker": "^8.1.3",
+diff --git a/src/ZulipMobile.js b/src/ZulipMobile.js
+index cfbdc53..6a67e36 100644
+--- a/src/ZulipMobile.js
++++ b/src/ZulipMobile.js
+@@ -12,6 +12,7 @@ import StoreProvider from './boot/StoreProvider';
+ import StoreHydratedGate from './boot/StoreHydratedGate';
+ import TranslationProvider from './boot/TranslationProvider';
+ import ThemeProvider from './boot/ThemeProvider';
++import TintedScreen from './boot/TintedScreen';
+ import CompatibilityChecker from './boot/CompatibilityChecker';
+ import AppEventHandlers from './boot/AppEventHandlers';
+ import { initializeSentry } from './sentry';
+@@ -79,9 +80,11 @@ export default function ZulipMobile(): Node {
+                 <TranslationProvider>
+                   <ThemeProvider>
+                     <OfflineNoticeProvider>
+-                      <ActionSheetProvider>
+-                        <ZulipNavigationContainer />
+-                      </ActionSheetProvider>
++                      <TintedScreen>
++                        <ActionSheetProvider>
++                          <ZulipNavigationContainer />
++                        </ActionSheetProvider>
++                      </TintedScreen>
+                     </OfflineNoticeProvider>
+                   </ThemeProvider>
+                 </TranslationProvider>
+diff --git a/src/boot/TintedScreen.js b/src/boot/TintedScreen.js
+new file mode 100644
+index 0000000..437a9fc
+--- /dev/null
++++ b/src/boot/TintedScreen.js
+@@ -0,0 +1,15 @@
++/* @flow strict-local */
++import React, { useContext } from 'react';
++import type { Node } from 'react';
++import { View } from 'react-native';
++
++import globalStyles, { ThemeContext } from '../styles';
++
++type Props = $ReadOnly<{|
++  children: Node,
++|}>;
++
++export default function TintedScreen(props: Props): Node {
++  const { backgroundColor } = useContext(ThemeContext);
++  return <View style={[globalStyles.flexed, { backgroundColor }]}>{props.children}</View>;
++}
+diff --git a/src/boot/store.js b/src/boot/store.js
+index c0ccfb1..e4d15b5 100644
+--- a/src/boot/store.js
++++ b/src/boot/store.js
+@@ -21,6 +21,7 @@ import createMigration from '../redux-persist-migrate/index';
+ import { getGlobalSession, getGlobalSettings } from '../directSelectors';
+ import { migrations } from '../storage/migrations';
+ import type { Dispatch, GlobalThunkExtras } from '../reduxTypes';
++import usageMiddleware from '../usage/usageMiddleware';
+ 
+ if (process.env.NODE_ENV === 'development') {
+   // Chrome dev tools for Immutable.
+@@ -120,6 +121,9 @@ function listMiddleware() {
+     // functions of `dispatch` and `state`.  See docs:
+     //   https://github.com/reduxjs/redux-thunk
+     thunkMiddleware.withExtraArgument(combinedThunkExtras),
++
++    // After the thunk middleware, so that it sees only plain actions.
++    usageMiddleware,
+   ];
+ 
+   if (config.enableReduxLogging) {
+diff --git a/src/config.js b/src/config.js
+index 3edc8e2..2ba9529 100644
+--- a/src/config.js
++++ b/src/config.js
+@@ -8,6 +8,7 @@ type Config = {|
+   enableReduxLogging: boolean,
+   enableErrorConsoleLogging: boolean,
+   appOwnDomains: $ReadOnlyArray<string>,
++  usageServer: string,
+ |};
+ 
+ const config: Config = {
+@@ -21,6 +22,7 @@ const config: Config = {
+   enableReduxLogging: isDevelopment && !!global.btoa,
+   enableErrorConsoleLogging: true,
+   appOwnDomains: ['zulip.com', 'zulipchat.com', 'chat.zulip.org'],
++  usageServer: 'https://usage.zulip.com/mobile',
+ };
+ 
+ export default config;
+diff --git a/src/main/MainTabsScreen.js b/src/main/MainTabsScreen.js
+index cb8ccb8..5725b3e 100644
+--- a/src/main/MainTabsScreen.js
++++ b/src/main/MainTabsScreen.js
+@@ -12,6 +12,7 @@ import { useSelector } from '../react-redux';
+ import type { AppNavigationMethods, AppNavigationProp } from '../nav/AppNavigator';
+ import { bottomTabNavigatorConfig } from '../styles/tabs';
+ import HomeScreen from './HomeScreen';
++import NotificationsPrimer from './NotificationsPrimer';
+ import PmConversationsScreen from '../pm-conversations/PmConversationsScreen';
+ import { IconInbox, IconStream, IconPeople } from '../common/Icons';
+ import OwnAvatar from '../common/OwnAvatar';
+@@ -92,6 +93,7 @@ export default function MainTabsScreen(props: Props): Node {
+           }}
+         />
+       </Tab.Navigator>
++      <NotificationsPrimer />
+     </View>
+   );
+ }
+diff --git a/src/main/NotificationsPrimer.js b/src/main/NotificationsPrimer.js
+new file mode 100644
+index 0000000..f110383
+--- /dev/null
++++ b/src/main/NotificationsPrimer.js
+@@ -0,0 +1,63 @@
++/* @flow strict-local */
++import React, { useCallback, useEffect, useState } from 'react';
++import type { Node } from 'react';
++import { Modal, View } from 'react-native';
++import AsyncStorage from '@react-native-async-storage/async-storage';
++
++import { createStyleSheet } from '../styles';
++import { useGlobalDispatch } from '../react-redux';
++import { initNotifications } from '../notification/notifTokens';
++import ZulipButton from '../common/ZulipButton';
++import ZulipTextIntl from '../common/ZulipTextIntl';
++
++const styles = createStyleSheet({
++  page: {
++    flex: 1,
++    justifyContent: 'center',
++    padding: 24,
++  },
++  title: {
++    fontSize: 24,
++    marginBottom: 16,
++  },
++  button: {
++    marginTop: 16,
++  },
++});
++
++const askedKey = 'notifications-primer-asked';
++
++type Props = $ReadOnly<{||}>;
++
++/**
++ * Explains what notifications are for, before the OS asks for permission.
++ */
++export default function NotificationsPrimer(props: Props): Node {
++  const dispatch = useGlobalDispatch();
++  const [visible, setVisible] = useState<boolean>(false);
++
++  useEffect(() => {
++    AsyncStorage.getItem(askedKey).then(asked => setVisible(asked === null));
++  }, []);
++
++  const close = useCallback(() => {
++    AsyncStorage.setItem(askedKey, 'yes');
++    setVisible(false);
++  }, []);
++
++  const enable = useCallback(() => {
++    dispatch(initNotifications());
++    close();
++  }, [dispatch, close]);
++
++  return (
++    <Modal visible={visible} animationType="slide" onRequestClose={close}>
++      <View style={styles.page}>
++        <ZulipTextIntl style={styles.title} text="Don't miss a mention" />
++        <ZulipTextIntl text="Zulip can tell you when someone mentions you or writes to you." />
++        <ZulipButton style={styles.button} text="Turn on notifications" onPress={enable} />
++        <ZulipButton style={styles.button} secondary text="Not now" onPress={close} />
++      </View>
++    </Modal>
++  );
++}
+diff --git a/src/nav/AppNavigator.js b/src/nav/AppNavigator.js
+index 442e5f7..3bb2dc1 100644
+--- a/src/nav/AppNavigator.js
++++ b/src/nav/AppNavigator.js
+@@ -49,9 +49,14 @@ import SharingScreen from '../sharing/SharingScreen';
+ import SelectableOptionsScreen from '../common/SelectableOptionsScreen';
+ import StreamListScreen from '../subscriptions/StreamListScreen';
+ import ReadReceiptsScreen from '../message/ReadReceiptsScreen';
++import type AboutScreen from '../settings/AboutScreen';
++import type ContributorsScreen from '../settings/ContributorsScreen';
++import { aboutRoutes } from './aboutRoutes';
+ import { useHaveServerDataGate } from '../withHaveServerDataGate';
+ 
+ export type AppNavigatorParamList = {|
++  +about: RouteParamsOf<typeof AboutScreen>,
++  +contributors: RouteParamsOf<typeof ContributorsScreen>,
+   +'account-pick': RouteParamsOf<typeof AccountPickScreen>,
+   +'account-details': RouteParamsOf<typeof AccountDetailsScreen>,
+   +'pm-conversation-details': RouteParamsOf<typeof PmConversationDetailsScreen>,
+@@ -206,6 +211,9 @@ export default function AppNavigator(props: Props): Node {
+       />
+       <Stack.Screen name="sharing" component={SharingScreen} />
+       <Stack.Screen name="selectable-options" component={SelectableOptionsScreen} />
++      {aboutRoutes.map(route => (
++        <Stack.Screen key={route.name} {...route} />
++      ))}
+     </Stack.Navigator>
+   );
+ }
+diff --git a/src/nav/aboutRoutes.js b/src/nav/aboutRoutes.js
+new file mode 100644
+index 0000000..35ca7c7
+--- /dev/null
++++ b/src/nav/aboutRoutes.js
+@@ -0,0 +1,8 @@
++/* @flow strict-local */
++import AboutScreen from '../settings/AboutScreen';
++import ContributorsScreen from '../settings/ContributorsScreen';
++
++const pages = { about: AboutScreen, contributors: ContributorsScreen };
++
++/** These need no server data. */
++export const aboutRoutes = Object.keys(pages).map(name => ({ name, component: pages[name] }));
+diff --git a/src/settings/AboutScreen.js b/src/settings/AboutScreen.js
+new file mode 100644
+index 0000000..40a0dad
+--- /dev/null
++++ b/src/settings/AboutScreen.js
+@@ -0,0 +1,26 @@
++/* @flow strict-local */
++import React from 'react';
++import type { Node } from 'react';
++import { nativeApplicationVersion } from 'expo-application';
++
++import type { RouteProp } from '../react-navigation';
++import type { AppNavigationProp } from '../nav/AppNavigator';
++import Screen from '../common/Screen';
++import NavRow from '../common/NavRow';
++import TextRow from '../common/TextRow';
++
++type Props = $ReadOnly<{|
++  navigation: AppNavigationProp<'about'>,
++  route: RouteProp<'about', void>,
++|}>;
++
++export default function AboutScreen(props: Props): Node {
++  const { navigation } = props;
++
++  return (
++    <Screen title="About Zulip">
++      <TextRow title="App version" subtitle={nativeApplicationVersion ?? '?'} />
++      <NavRow title="Contributors" onPress={() => navigation.push('contributors')} />
++    </Screen>
++  );
++}
+diff --git a/src/settings/ContributorsScreen.js b/src/settings/ContributorsScreen.js
+new file mode 100644
+index 0000000..7a443cd
+--- /dev/null
++++ b/src/settings/ContributorsScreen.js
+@@ -0,0 +1,32 @@
++/* @flow strict-local */
++import React, { useCallback } from 'react';
++import type { Node } from 'react';
++
++import type { RouteProp } from '../react-navigation';
++import type { AppNavigationProp } from '../nav/AppNavigator';
++import { useGlobalSelector } from '../react-redux';
++import { getGlobalSettings } from '../selectors';
++import Screen from '../common/Screen';
++import NavRow from '../common/NavRow';
++import ZulipTextIntl from '../common/ZulipTextIntl';
++import { openLinkWithUserPreference } from '../utils/openLink';
++
++type Props = $ReadOnly<{|
++  navigation: AppNavigationProp<'contributors'>,
++  route: RouteProp<'contributors', void>,
++|}>;
++
++export default function ContributorsScreen(props: Props): Node {
++  const settings = useGlobalSelector(getGlobalSettings);
++
++  const openTeam = useCallback(() => {
++    openLinkWithUserPreference(new URL('https://zulip.com/team/'), settings);
++  }, [settings]);
++
++  return (
++    <Screen title="Contributors" padding>
++      <ZulipTextIntl text="Zulip is built by hundreds of people around the world." />
++      <NavRow title="Meet the team" onPress={openTeam} type="external" />
++    </Screen>
++  );
++}
+diff --git a/src/settings/SettingsScreen.js b/src/settings/SettingsScreen.js
+index 9eb1fc3..d435e36 100644
+--- a/src/settings/SettingsScreen.js
++++ b/src/settings/SettingsScreen.js
+@@ -149,6 +149,12 @@ export default function SettingsScreen(props: Props): Node {
+           navigation.push('legal');
+         }}
+       />
++      <NavRow
++        title="About Zulip"
++        onPress={() => {
++          navigation.push('about');
++        }}
++      />
+       <TextRow
+         icon={{ Component: IconSmartphone }}
+         title="App version"
+diff --git a/src/streams/SubscriptionsScreen.js b/src/streams/SubscriptionsScreen.js
+index af6b709..a5aef8b 100644
+--- a/src/streams/SubscriptionsScreen.js
++++ b/src/streams/SubscriptionsScreen.js
+@@ -9,6 +9,7 @@ import type { RouteProp } from '../react-navigation';
+ import type { AppNavigationProp } from '../nav/AppNavigator';
+ import type { Subscription } from '../types';
+ import { createStyleSheet } from '../styles';
++import { lastPosition, trackPosition } from '../utils/scrollMemory';
+ import { useDispatch, useSelector } from '../react-redux';
+ import LoadingBanner from '../common/LoadingBanner';
+ import SectionSeparatorBetween from '../common/SectionSeparatorBetween';
+@@ -82,6 +83,8 @@ export default function SubscriptionsScreen(props: Props): Node {
+           sections={sections}
+           extraData={unreadByStream}
+           initialNumToRender={20}
++          contentOffset={lastPosition('subscribed')}
++          onScrollEndDrag={event => trackPosition('subscribed', event)}
+           keyExtractor={item => item.stream_id}
+           renderItem={({ item }: { item: Subscription, ... }) => (
+             <StreamItem
+diff --git a/src/subscriptions/StreamListScreen.js b/src/subscriptions/StreamListScreen.js
+index 36d651a..2a47634 100644
+--- a/src/subscriptions/StreamListScreen.js
++++ b/src/subscriptions/StreamListScreen.js
+@@ -17,6 +17,7 @@ import { streamNarrow } from '../utils/narrow';
+ import { getAuth, getCanCreateStreams, getStreams } from '../selectors';
+ import { doNarrow } from '../actions';
+ import { caseInsensitiveCompareFunc } from '../utils/misc';
++import { lastPosition, trackPosition } from '../utils/scrollMemory';
+ import StreamItem from '../streams/StreamItem';
+ import { getSubscriptionsById } from './subscriptionSelectors';
+ 
+@@ -87,6 +88,8 @@ export default function StreamListScreen(props: Props): Node {
+           style={styles.list}
+           data={sortedStreams}
+           initialNumToRender={20}
++          contentOffset={lastPosition('all-streams')}
++          onScrollEndDrag={event => trackPosition('all-streams', event)}
+           keyExtractor={item => item.stream_id.toString()}
+           renderItem={({ item }) => (
+             <StreamItem
+diff --git a/src/usage/usageMiddleware.js b/src/usage/usageMiddleware.js
+new file mode 100644
+index 0000000..978b793
+--- /dev/null
++++ b/src/usage/usageMiddleware.js
+@@ -0,0 +1,34 @@
++/* @flow strict-local */
++import { Platform } from 'react-native';
++
++import type { Action } from '../types';
++import {
++  ACCOUNT_SWITCH,
++  LOGIN_SUCCESS,
++  MESSAGE_SEND_START,
++  REGISTER_PUSH_TOKEN_START,
++} from '../actionConstants';
++import config from '../config';
++
++const counted: {| +[string]: string |} = {
++  [LOGIN_SUCCESS]: 'login',
++  [ACCOUNT_SWITCH]: 'account_switched',
++  [MESSAGE_SEND_START]: 'message_sent',
++  [REGISTER_PUSH_TOKEN_START]: 'notifications_enabled',
++};
++
++/**
++ * Never pass on the action itself: it can hold messages and API keys.
++ */
++export default (): ((next: (Action) => mixed) => (Action) => mixed) => next => action => {
++  const what = counted[action.type];
++  if (what !== undefined) {
++    fetch(config.usageServer, {
++      method: 'POST',
++      body: JSON.stringify({ what, platform: Platform.OS }),
++    }).catch(() => {
++      // Losing one is fine.
++    });
++  }
++  return next(action);
++};
+diff --git a/src/utils/scrollMemory.js b/src/utils/scrollMemory.js
+new file mode 100644
+index 0000000..59fa83f
+--- /dev/null
++++ b/src/utils/scrollMemory.js
+@@ -0,0 +1,12 @@
++/* @flow strict-local */
++
++const offsets: Map<string, number> = new Map();
++
++export function trackPosition(list: string, event: { +nativeEvent: { +contentOffset: { +y: number, ... }, ... }, ... }) {
++  offsets.set(list, event.nativeEvent.contentOffset.y);
++}
++
++export const lastPosition = (list: string): {| x: number, y: number |} => ({
++  x: 0,
++  y: offsets.get(list) ?? 0,
++});

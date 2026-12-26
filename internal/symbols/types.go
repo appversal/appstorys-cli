@@ -33,4 +33,7 @@ type Symbol struct {
 type ArgRef struct {
 	Positional *int   `yaml:"positional,omitempty"`
 	Named      string `yaml:"named,omitempty"`
+	// Path is where the value is in the argument, when that's an object
+	// (`meta.event`). React Native only, from the config's wrappers.
+	Path string `yaml:"-"`
 }

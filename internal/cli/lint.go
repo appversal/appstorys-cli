@@ -27,7 +27,30 @@ func lintProject(app *App, restrictTo []project.Platform) ([]rules.Finding, erro
 		if err != nil {
 			return nil, &CLIError{Code: ExitUsageOrConfig, Err: fmt.Errorf("loading %s symbol map: %w", info.Platform, err)}
 		}
-		findings = append(findings, rules.Run(sites, sm, app.Config.Rules)...)
+		found := rules.Run(sites, sm, app.Config.Rules)
+		for i, f := range found {
+			if f.RuleID != "init-missing" {
+				continue
+			}
+			unread, err := unreadInit(app, info.Platform, sites)
+			if err != nil {
+				return nil, err
+			}
+			if unread == nil {
+				continue
+			}
+			found[i].Site, found[i].Message = unread.site(), unread.unchecked()
+			found[i].Site.Platform = info.Platform
+			if _, set := app.Config.Rules[f.RuleID]; !set {
+				found[i].Severity = rules.SeverityWarning
+			}
+		}
+		findings = append(findings, found...)
+		build, err := buildFindings(app, info.Platform, sites)
+		if err != nil {
+			return nil, err
+		}
+		findings = append(findings, build...)
 	}
 	return findings, nil
 }
