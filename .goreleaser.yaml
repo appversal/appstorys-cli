@@ -57,12 +57,20 @@ builds:
         -X github.com/appversal/appstorys-cli/internal/cli.Version={{ .Version }}
         {{- if eq .Os "darwin" }} -extldflags=-fuse-ld=lld{{ end }}
     hooks:
-      # Prove the artifact is loadable instead of assuming it: dyld refuses a
-      # Mach-O whose __DATA_CONST segment is not marked read-only, and that
-      # property is invisible to `go build` and `go test`. A no-op on the linux
-      # and windows targets; fails the build if a darwin binary regresses.
-      # See tools/machocheck.
+      # Sign the darwin binaries HERE, before they are archived: the tarball, its
+      # checksum in checksums.txt and the cask's sha256 must all cover the SIGNED
+      # bytes, or `brew install --cask` fails its checksum. A no-op on the linux
+      # and windows targets, and when no Developer ID certificate is in the
+      # environment (a fork, a local build, every snapshot run). See
+      # tools/sign-darwin/sign.sh.
       post:
+        - sh tools/sign-darwin/sign.sh {{ .Path }}
+        # Prove the artifact is loadable instead of assuming it: dyld refuses a
+        # Mach-O whose __DATA_CONST segment is not marked read-only, and that
+        # property is invisible to `go build` and `go test`. Runs AFTER signing so
+        # it validates the bytes that ship. A no-op on the linux and windows
+        # targets; fails the build if a darwin binary regresses.
+        # See tools/machocheck.
         # goreleaser may export the target's GOOS/GOARCH into the hook's
         # environment — clear them so `go run` builds the checker for the
         # machine running it, not for the target (a target-arch binary cannot
