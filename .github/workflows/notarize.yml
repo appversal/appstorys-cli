@@ -1,0 +1,101 @@
+name: notarize
+
+# Notarize the darwin binaries of an ALREADY-PUBLISHED release.
+#
+# Why this exists separately from release.yml: notarization runs after the
+# release is published and does not change the bytes, but it can take longer
+# than any release job will wait — a first-time Developer ID team's submissions
+# are held by Apple for "additional analysis" and sit in progress for hours or
+# days. Re-running release.yml to finish them is WRONG: it rebuilds and
+# RE-SIGNS, and the secure timestamp makes the darwin bytes different every
+# time, so the tarball's sha256 changes and the cask's already-committed sha256
+# no longer matches. This workflow takes the published artifacts as they are.
+#
+# Dispatch it with the tag whose release needs notarizing. The submission ids
+# are in the release run's log (`created submission ID: <uuid>`); a run that
+# ended "still in progress" is finished by this workflow, and a submission Apple
+# has already accepted needs nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag whose darwin binaries need notarizing, e.g. v1.0.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  APPLE_CODESIGN_VERSION: 0.29.0
+
+jobs:
+  notarize:
+    runs-on: ubuntu-latest
+    steps:
+      # HEAD, NOT the tag. This workflow must run the CURRENT
+      # tools/sign-darwin/notarize.sh: a tag cut before this workflow existed
+      # carries the old script, which reports an expired wait as a rejection — so
+      # checking out the tag would make the documented remedy reproduce the very
+      # misreport it exists to fix. Only the ARTIFACTS come from the tag.
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install rcodesign and zip
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zip curl
+          curl -sSL -o /tmp/rc.tar.gz \
+            "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F${APPLE_CODESIGN_VERSION}/apple-codesign-${APPLE_CODESIGN_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          tar xzf /tmp/rc.tar.gz -C /tmp
+          echo "/tmp/apple-codesign-${APPLE_CODESIGN_VERSION}-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
+
+      # The published tarballs, not a fresh build: their bytes are what the cask
+      # and checksums.txt already cover. Each is unpacked into its own directory
+      # so its path still carries the target (`…_darwin_arm64/…`), which is what
+      # the `-path '*darwin*'` selection below matches — notarize.sh itself
+      # selects by Mach-O magic and uses that directory only to name the archive.
+      - name: Download the published darwin artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          mkdir -p /tmp/rel
+          # --repo is not optional: gh resolves the repository from the git
+          # remote of the working directory, and /tmp/rel is not in a repo.
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern '*darwin*' --dir /tmp/rel
+          cd /tmp/rel
+          for f in *.tar.gz; do
+            d="${f%.tar.gz}"
+            mkdir -p "$d"
+            tar xzf "$f" -C "$d"
+          done
+          find /tmp/rel -type f -name appstorys-cli | sort
+
+      - name: Notarize
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          # Optional; the script's own default applies when this is unset.
+          NOTARY_MAX_WAIT_SECONDS: ${{ vars.NOTARY_MAX_WAIT_SECONDS }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          if [ -z "${APPLE_API_KEY_P8:-}" ]; then
+            echo "notarize: APPLE_API_KEY_P8 is not set — this workflow exists only to notarize, so there is nothing to do" >&2
+            exit 1
+          fi
+          # Decoded to a file so the value can never reach the log.
+          printf %s "$APPLE_API_KEY_P8" | base64 -d > /tmp/appstoreconnect.p8
+          export APPLE_API_KEY_FILE=/tmp/appstoreconnect.p8
+
+          bins=$(find /tmp/rel -type f -name appstorys-cli -path '*darwin*' | sort)
+          if [ -z "$bins" ]; then
+            echo "notarize: no darwin binaries in the $RELEASE_TAG release" >&2
+            exit 1
+          fi
+          # shellcheck disable=SC2086
+          sh tools/sign-darwin/notarize.sh $bins

@@ -50,6 +50,15 @@ jobs:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          # How long the notarization step waits for Apple, per submission.
+          # Optional: unset means notarize.sh's own default (3600s). A
+          # first-time Developer ID team's submissions are held by Apple for
+          # "additional analysis" for hours or days, which no wait covers — the
+          # run then reports the submission as still in progress and the
+          # `notarize` workflow finishes it from the published artifacts.
+          NOTARY_MAX_WAIT_SECONDS: ${{ vars.NOTARY_MAX_WAIT_SECONDS }}
+          # Named in that message so the remedy names the right tag.
+          RELEASE_TAG: ${{ github.ref_name }}
         # `--entrypoint sh` so the tools the build and the signing need can be
         # installed before goreleaser runs. The whole sequence lives in
         # tools/sign-darwin/release-in-container.sh (reviewable, and
@@ -66,6 +75,8 @@ jobs:
             -e APPLE_API_KEY_P8 \
             -e APPLE_API_KEY_ID \
             -e APPLE_API_ISSUER_ID \
+            -e NOTARY_MAX_WAIT_SECONDS \
+            -e RELEASE_TAG \
             -v "$PWD":/go/src/github.com/appversal/appstorys-cli \
             -w /go/src/github.com/appversal/appstorys-cli \
             "ghcr.io/goreleaser/goreleaser-cross:${GOLANG_CROSS_VERSION}" \
