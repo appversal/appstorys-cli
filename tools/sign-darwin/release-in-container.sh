@@ -15,6 +15,8 @@
 #   APPLE_API_KEY_P8      base64 of the App Store Connect API key (.p8)
 #   APPLE_API_KEY_ID      its Key ID
 #   APPLE_API_ISSUER_ID   the Issuer ID of the team that owns the key
+#   NOTARY_MAX_WAIT_SECONDS  how long notarize.sh waits per submission (default 3600)
+#   RELEASE_TAG           the tag being released; named in the pending message
 set -eu
 
 APPLE_CODESIGN_VERSION=0.29.0
@@ -75,12 +77,31 @@ fi
 # Notarize what was just published. This runs AFTER the release on purpose:
 # notarization is a server-side record keyed to the binary's code signature and
 # does not change the bytes, so the archives, checksums.txt and the cask's sha256
-# stay valid. A rejection fails the job, so a release is never left un-notarized
-# without anyone noticing.
+# stay valid.
+#
+# A REJECTION fails the job. So does a wait that expires with Apple still
+# working, and the two are reported differently because the remedies are
+# different: a rejection means a bad binary, while "still in progress" means the
+# release is fine and only Apple's ticket is outstanding — a first-time Developer
+# ID team's submissions are held for additional analysis for hours or days. The
+# job stays red in that case too, because a green release must mean notarized,
+# but the message says which one happened and names the workflow that finishes
+# it. That workflow takes the PUBLISHED artifacts; re-running this release
+# instead would re-sign and change the sha256 the cask already commits to.
 bins=$(find dist -type f -name appstorys-cli -path '*darwin*' | sort)
 if [ -z "$bins" ]; then
 	echo "release: no darwin binaries under dist/ to notarize" >&2
 	exit 1
 fi
 # shellcheck disable=SC2086
+set +e
 sh tools/sign-darwin/notarize.sh $bins
+notary_status=$?
+set -e
+
+if [ "$notary_status" -eq 2 ]; then
+	echo "release: PUBLISHED and SIGNED, but Apple has not finished notarizing — the submission is still in progress." >&2
+	echo "release: this is not a rejection. Finish it with the 'notarize' workflow (workflow_dispatch, tag=${RELEASE_TAG:-<the tag you pushed>})." >&2
+	echo "release: do NOT re-run this release — it would re-sign the binaries and change the sha256 the cask already commits to." >&2
+fi
+exit "$notary_status"

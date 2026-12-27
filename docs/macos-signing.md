@@ -69,10 +69,16 @@ without them, so a green release always means signed and notarized.
    `tools/sign-darwin/notarize.sh` over the darwin binaries in `dist/`. Notarization is a server-side
    record keyed to the code signature and does **not** change the bytes, so it can safely run after
    the release and leaves the checksums valid. Apple accepts `.zip`/`.pkg`/`.dmg`, so each binary is
-   zipped for the upload. A rejection fails the job.
+   zipped for the upload. A rejection fails the job, and so does a wait that expires with Apple still
+   working — the two are reported differently, because the remedies are different (*When it fails*).
 
 Both run inside the same `goreleaser-cross` container on Linux — `rcodesign` (apple-codesign) does
 the signing and the notarization upload, so no macOS runner is needed.
+
+Notarization is the one step that can outlive its job: a first-time Developer ID team's submissions are
+held by Apple for *additional analysis*, which no wait covers. The **`notarize` workflow**
+(`.github/workflows/notarize.yml`, *Run workflow* with a release tag) finishes those from the
+**published** artifacts, without re-building or re-signing anything.
 
 **A release refuses to start without all five credentials.** `release-in-container.sh` stops with a
 named error listing whatever is missing, rather than publishing darwin binaries that Gatekeeper then
@@ -89,7 +95,8 @@ rcodesign print-signature-info appstorys-cli | grep -iE 'identifier|slot: CMS|fl
 #   - slot: CMS Signature (65536)
 #   flags: CodeSignatureFlags(RUNTIME)
 #   identifier: appstorys-cli
-#   apple_team_id: B4VTV8VXZ9
+#   apple_team_id: B4VTV8VXZ9     (the CMS lists EVERY cert, so this prints once per cert — the
+#                                  intermediate's reads `G2`; the leaf's is the team id)
 # and NO "ADHOC" anywhere. The fields are lowercase (`identifier`, `cms`), hence `grep -i`.
 # For contrast, an unsigned binary prints `signature: null`; an ad-hoc one prints
 # `flags: CodeSignatureFlags(ADHOC | LINKER_SIGNED)`, `identifier: a.out`, `cms: null`.
@@ -108,15 +115,27 @@ spctl -a -vvv -t execute "$(which appstorys-cli)"   # "accepted, source=Notarize
 
 - **`--for-notarization requires use of an Apple-issued signing certificate`** — the `.p12` is
   self-signed or is not a *Developer ID Application* certificate. Check the profile when creating it.
-- **Notarization rejected** — Apple prints the reason and a submission id; the full log is
-  `rcodesign notary-submit … --wait` output or the `notarytool log <id>` on a Mac. The usual causes:
-  no hardened runtime, no secure timestamp, or a signature applied after archiving.
-- **Notarization fails *after* the release published** — the release and the cask are already out,
-  pointing at signed-but-not-yet-notarized binaries. Nothing is lost: notarization does not change the
-  bytes, so the artifacts and their `sha256` stay valid, and the fix is a re-submission rather than a
-  re-release — run `sh tools/sign-darwin/notarize.sh <the darwin binaries in dist/>` on a runner holding
-  the API key, or re-dispatch the release workflow once the cause is fixed. Until Apple accepts them, a
-  quarantined `brew install` is refused.
+- **Notarization not accepted** — Apple prints the reason and a submission id, and the run quotes the
+  state it read back (`rejected`, `invalid`, …); the full log is `rcodesign notary-submit … --wait`
+  output or the `notarytool log <id>` on a Mac. The usual causes: no hardened runtime, no secure
+  timestamp, or a signature applied after archiving.
+- **`… is STILL IN PROGRESS after Ns — Apple has not finished`** — the wait limit expired with the
+  submission still queued. This is **not** a rejection and the binary is fine. `notarize.sh` reads the
+  submission's real state back from the notary service before reporting anything, because `rcodesign`
+  returns the same non-zero exit status for an expired wait as for a rejection. Apple holds a
+  **first-time Developer ID team's** submissions for *additional analysis*, and they can sit
+  `In Progress` for hours or days; the notary status page stays green throughout, and a successful
+  upload already proves the API key and the signing certificate were both accepted. Raise
+  `NOTARY_MAX_WAIT_SECONDS` (a repository variable, default 3600) if you want the run to wait longer,
+  but no wait covers days — finish it with the `notarize` workflow.
+- **Notarization did not finish before the release published** — the release and the cask are already
+  out, pointing at signed-but-not-yet-notarized binaries. Nothing is lost: notarization does not change
+  the bytes, so the artifacts and their `sha256` stay valid and the ticket attaches to the signature
+  already shipped. **Finish it with the `notarize` workflow** — *Actions → notarize → Run workflow* with
+  the release tag — which downloads the **published** artifacts and notarizes those. **Do not re-run the
+  release**: it rebuilds and re-signs, and the secure timestamp makes the darwin bytes different every
+  time, so the tarball's `sha256` changes and the cask's already-committed `sha256` no longer matches.
+  Until Apple accepts them, a quarantined `brew install` is refused.
 - **`brew` reports a checksum mismatch** — the artifacts were re-signed or re-packed after
   `goreleaser` archived them. Signing must stay in the build hook.
 - **`zsh: killed` on first run** — the binary is unsigned or ad-hoc *and* quarantined. That is the
