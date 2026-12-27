@@ -31,6 +31,18 @@ brew install --cask appversal/tap/appstorys-cli
 
 (Installing by the fully-qualified name in one command auto-trusts just this cask. A separate `brew tap` followed by `brew install --cask appstorys-cli` hits Homebrew's [tap trust](https://docs.brew.sh/Tap-Trust) prompt instead — that's a per-user Homebrew security gate for any non-official tap, not something we control, so this is the form to hand users.)
 
+Or, without Homebrew:
+
+```
+curl -fsSL https://get.appstorys.com/install.sh | sh
+```
+
+That script picks the build for your machine, verifies it against the release's `checksums.txt` before installing anything, and installs to `/usr/local/bin` using `sudo`. If that directory is not writable and `sudo` is unavailable, it installs to `~/.local/bin` instead, and it tells you when the directory it used is not on your `PATH`. Set `APPSTORYS_CLI_INSTALL_DIR` to choose the directory yourself, or `APPSTORYS_CLI_VERSION` to pin a version instead of the latest.
+
+If you already installed with Homebrew, uninstall the cask first (`brew uninstall --cask appstorys-cli`). On Apple Silicon the cask's binary is in `/opt/homebrew/bin`, which normally precedes `/usr/local/bin` on `PATH`, so the copy this script installs would be shadowed and you would keep running the older one. On Intel Homebrew's own bin *is* `/usr/local/bin`, so this script would overwrite the cask's binary in place and leave Homebrew's record of it stale.
+
+It is also the way round a Gatekeeper refusal: `curl` does not set the `com.apple.quarantine` attribute, and that attribute — not the binary — is what Gatekeeper's check is keyed on. Homebrew sets it on what a cask installs, so while a release's notarization ticket is still pending, `brew install --cask` can be refused with *"Apple could not verify …"* and this form installs the same binary without the prompt. `--no-quarantine` is not an option any more — Homebrew deprecated it in 5.0.0 and removed the code in July 2026, so current `brew` rejects the flag.
+
 **Windows:**
 
 ```
