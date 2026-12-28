@@ -222,13 +222,14 @@ func platformSites(app *App, info project.ProjectInfo) ([]extract.CallSite, erro
 	return sites, nil
 }
 
-// dropWrapperInternals removes the trackScreen call inside the AppStorysScreen
-// that integrate generates: it tracks whatever name a route passes in, so it
-// is dynamic by design, and each use of the wrapper is its own screen site.
+// dropWrapperInternals removes the trackScreen calls inside the AppStorysScreen
+// that integrate generates (its initState and its didPopNext re-track): they
+// track whatever name a route passes in, so they are dynamic by design, and each
+// use of the wrapper is its own screen site.
 func dropWrapperInternals(sites []extract.CallSite) []extract.CallSite {
 	out := sites[:0]
 	for _, s := range sites {
-		if s.File == flutterWrapperFile && s.Kind == "screen" && s.Dynamic && s.Enclosing == "_AppStorysScreenState.initState" {
+		if s.File == flutterWrapperFile && s.Kind == "screen" && s.Dynamic && strings.HasPrefix(s.Enclosing, "_AppStorysScreenState.") {
 			continue
 		}
 		out = append(out, s)
