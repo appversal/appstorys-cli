@@ -1,0 +1,10 @@
+name: tab_navigator_app
+description: A Flutter fixture whose tab shell keeps a nested Navigator per tab in an IndexedStack.
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+  flutter: ">=3.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  appstorys_sdk_3_0: ^5.0.2
