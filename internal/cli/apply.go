@@ -55,6 +55,7 @@ func toEdit(s suggest.Suggestion, newFile bool) patch.Edit {
 	return patch.Edit{
 		File:     s.File,
 		NewFile:  newFile,
+		Replace:  s.Replaces && !newFile,
 		InsertAt: s.InsertAt,
 		Snippet:  s.Snippet,
 		Reason:   s.Reason,

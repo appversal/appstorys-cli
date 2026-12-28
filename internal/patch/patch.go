@@ -1,6 +1,6 @@
 // Package patch turns a Suggestion into a file change: rendering it as
-// a diff, or writing it to disk. Every edit this phase produces is a
-// pure insertion — no deletions or replacements — so Render builds a
+// a diff, or writing it to disk. Every edit is a pure insertion, or the
+// replacement of a whole file the CLI wrote itself, so Render builds a
 // unified-diff hunk directly from the insertion point rather than
 // running a general diff algorithm.
 package patch
@@ -21,7 +21,8 @@ import (
 type Edit struct {
 	File     string // root-relative path
 	NewFile  bool   // true if File doesn't exist yet; Snippet is the whole new content
-	InsertAt int    // byte offset into the current file content; ignored if NewFile
+	Replace  bool   // Snippet replaces the whole content of an existing File
+	InsertAt int    // byte offset into the current file content; ignored if NewFile or Replace
 	Snippet  string
 	Reason   string // human-readable summary, shown above the diff
 }
@@ -52,6 +53,19 @@ func Render(edit Edit, original []byte) string {
 	if edit.NewFile {
 		lines := strings.Split(strings.TrimRight(edit.Snippet, "\n"), "\n")
 		fmt.Fprintf(&b, "@@ -0,0 +1,%d @@\n", len(lines))
+		for _, l := range lines {
+			fmt.Fprintf(&b, "+%s\n", l)
+		}
+		return b.String()
+	}
+
+	if edit.Replace {
+		old := strings.Split(strings.TrimRight(string(original), "\n"), "\n")
+		lines := strings.Split(strings.TrimRight(edit.Snippet, "\n"), "\n")
+		fmt.Fprintf(&b, "@@ -1,%d +1,%d @@\n", len(old), len(lines))
+		for _, l := range old {
+			fmt.Fprintf(&b, "-%s\n", l)
+		}
 		for _, l := range lines {
 			fmt.Fprintf(&b, "+%s\n", l)
 		}
@@ -196,7 +210,10 @@ func Apply(root string, edit Edit) error {
 	if err != nil {
 		return fmt.Errorf("patch: reading %s: %w", edit.File, err)
 	}
-	updated := Insert(original, edit.InsertAt, edit.Snippet)
+	updated := []byte(edit.Snippet)
+	if !edit.Replace {
+		updated = Insert(original, edit.InsertAt, edit.Snippet)
+	}
 	if err := os.WriteFile(path, updated, 0o644); err != nil {
 		return fmt.Errorf("patch: writing %s: %w", edit.File, err)
 	}

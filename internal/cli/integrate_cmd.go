@@ -8,7 +8,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/appversal/appstorys-cli/internal/extract"
-	"github.com/appversal/appstorys-cli/internal/lang/dart"
 	"github.com/appversal/appstorys-cli/internal/output"
 	"github.com/appversal/appstorys-cli/internal/patch"
 	"github.com/appversal/appstorys-cli/internal/project"
@@ -125,61 +124,6 @@ func newIntegrateCmd() *cobra.Command {
 	return cmd
 }
 
-// flutterObserverStep is what the generated AppStorysScreen needs to re-track a
-// screen when a route pushed above it pops back: the SDK's route observer must
-// be registered on the navigator(s) that own the screens' routes, which the CLI
-// cannot find in every app, so it is left to the developer.
-const flutterObserverStep = "register `AppStorys.routeObserver` in your navigator's observers (e.g. `MaterialApp(navigatorObservers: [AppStorys.routeObserver])`, or your router's `observers: [...]`), so the SDK re-checks the screen when a pushed route pops back to it"
-
-// flutterNestedNavigatorStep is appended to the observer step when the app
-// builds a nested Navigator, which an observer registered on the root
-// navigator never sees: a screen shown by the nested route subscribes to that
-// nested route, so it gets no didPopNext on a pop-back to it, and a tab switch
-// (the common reason for a nested Navigator) changes no route at all. The
-// wrapper can't fix that itself, so the step says what does.
-func flutterNestedNavigatorStep(file string) string {
-	return "; screens inside a nested `Navigator` (a tab shell — " + file + " builds one) get no `didPopNext` from an observer registered on the root navigator, and a tab switch changes no route — for those, call `AppStorys.trackScreen(name, context)` from the tab's own selection handler"
-}
-
-// flutterNestedNavigatorFile returns the app's lib/ file whose code constructs
-// a nested `Navigator`, or "" when none does.
-//
-// What counts is the constructor call — `Navigator(key: navigatorKey,
-// onGenerateRoute: ..., pages: ...)`, what a tab shell builds per tab.
-// `Navigator.of(...)` and `Navigator.push(...)` look up a navigator through the
-// context instead of building one, so a file that only calls those has no
-// nested Navigator and no caveat: those calls extract with a second part
-// ("of", "push"), while a constructor call has none, which is what the
-// len(c.Parts) == 1 check separates on.
-func flutterNestedNavigatorFile(app *App) (string, error) {
-	files, err := allSourceFiles(app, project.Flutter)
-	if err != nil {
-		return "", err
-	}
-	slices.Sort(files)
-	for _, rel := range files {
-		if !strings.HasPrefix(rel, "lib/") {
-			continue
-		}
-		tree, data, closeFn, err := parseDartFile(app.Root, rel)
-		if err != nil {
-			return "", err
-		}
-		nested := slices.ContainsFunc(dart.Extract(tree, data), func(c extract.CallExpr) bool {
-			return len(c.Parts) == 1 && c.Parts[0] == "Navigator"
-		})
-		closeFn()
-		if nested {
-			return rel, nil
-		}
-	}
-	return "", nil
-}
-
-// isFlutterWrapper reports whether s is the AppStorysScreen file integrate
-// writes, which is what needs the route observer registered.
-func isFlutterWrapper(s suggest.Suggestion) bool { return s.Anchor == flutterWrapperAnchor }
-
 // planIntegrate plans integrate for every platform the project has, and what is
 // left to the developer; overlay asks for the overlay host's step. It's shared by
 // `integrate` and `setup`.
@@ -196,16 +140,18 @@ func planIntegrate(app *App, supported []project.ProjectInfo, overlay bool) ([]s
 			return nil, nil, err
 		}
 		suggestions = append(suggestions, s...)
-		if info.Platform == project.Flutter && slices.ContainsFunc(s, isFlutterWrapper) {
-			step := flutterObserverStep
-			nested, err := flutterNestedNavigatorFile(app)
+		if info.Platform == project.Flutter {
+			inv, err := flutterInventoryFor(app)
 			if err != nil {
 				return nil, nil, err
 			}
-			if nested != "" {
-				step += flutterNestedNavigatorStep(nested)
+			state, err := flutterWrapperState(app.Root, inv, sites)
+			if err != nil {
+				return nil, nil, err
 			}
-			steps = append(steps, "Flutter: "+step+".")
+			if state == wrapperEdited {
+				steps = append(steps, "Flutter: "+editedWrapperReason+": "+editedWrapperHowTo+".")
+			}
 		}
 		if info.Platform == project.IOS && overlay {
 			step, err := iosOverlayStep(app, sites)

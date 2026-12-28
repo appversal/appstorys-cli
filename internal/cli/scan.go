@@ -223,7 +223,7 @@ func platformSites(app *App, info project.ProjectInfo) ([]extract.CallSite, erro
 }
 
 // dropWrapperInternals removes the trackScreen calls inside the AppStorysScreen
-// that integrate generates (its initState and its didPopNext re-track): they
+// that integrate generates (one or two, depending on the version): they
 // track whatever name a route passes in, so they are dynamic by design, and each
 // use of the wrapper is its own screen site.
 func dropWrapperInternals(sites []extract.CallSite) []extract.CallSite {

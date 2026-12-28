@@ -3,7 +3,6 @@ package cli
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/appversal/appstorys-cli/internal/project"
@@ -66,14 +65,8 @@ func TestIntegrateFlutterRestoresDeletedWrapper(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the wrapper was not restored: %v", err)
 	}
-	for _, want := range []string{
-		"with RouteAware {",
-		"void didPopNext()",
-		"AppStorys.routeObserver.subscribe(this, ModalRoute.of(context)!);",
-	} {
-		if !strings.Contains(string(source), want) {
-			t.Errorf("restored lib/appstorys_screen.dart lacks %q", want)
-		}
+	if string(source) != flutterWrapperSource {
+		t.Errorf("restored lib/appstorys_screen.dart is not the current one:\n%s", source)
 	}
 }
 

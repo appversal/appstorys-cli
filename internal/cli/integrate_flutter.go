@@ -12,19 +12,13 @@ import (
 	"github.com/appversal/appstorys-cli/internal/suggest"
 )
 
-// planIntegrateFlutter proposes screen-tracking and overlay-host
-// suggestions for every MaterialApp(routes: {...}) entry: trackScreen(
-// name, context) in the route widget's State.initState (creating one if
-// missing, mirroring how planInitAndroid/planInitReactNative create a
-// missing hook), and ...AppStorys.overlayElements() inside the screen's
-// existing Stack.
-//
-// Per the spec, wrapping a screen's body in a new Stack when one is
-// absent is "diff only, never auto-apply" — rather than half-implement
-// that distinction, a screen with no Stack simply gets no overlay-host
-// suggestion at all here (see dart.StackChildrenInsertPoint), left to
-// doctor's report instead of a suggestion this command can't safely
-// apply anyway.
+// planIntegrateFlutter proposes tracking and a campaign host for every untracked
+// screen: AppStorysScreen around what its route returns or its build method
+// does. Where neither can be wrapped, it proposes trackScreen(name, context) in
+// the State's initState (creating one if missing) and
+// ...AppStorys.overlayElements() inside the screen's existing Stack; a screen
+// with no Stack gets no host then, and is left to doctor's report. It also
+// brings the AppStorysScreen file an earlier version wrote up to date.
 func planIntegrateFlutter(app *App, sites []extract.CallSite) ([]suggest.Suggestion, error) {
 	inv, err := flutterInventoryFor(app)
 	if err != nil {
@@ -55,22 +49,18 @@ func planIntegrateFlutter(app *App, sites []extract.CallSite) ([]suggest.Suggest
 			// reports it; the developer decides.
 			continue
 		}
-		// A StatelessWidget has no initState to track it in, and a screen with
-		// no Stack has nowhere for the host: wrap what the route returns in
-		// AppStorysScreen, which does both inside the page. A stateful screen
-		// that has a Stack keeps the in-screen edits.
+		// Wrap what the route returns in AppStorysScreen, which hosts the
+		// campaigns inside the page and tracks the screen each time it comes
+		// into view. The in-screen edits below track it once, so they are only
+		// for a screen that can't be wrapped or is half integrated already.
 		//
 		// Where: a route-table entry is wrapped where the table returns the
 		// screen; anything else (a page route pushed from several places, an
 		// @RoutePage class, a screens.extra class) is wrapped in the screen's
 		// own build method, once.
 		untracked := !fileHasKind(sites, sc.File, "screen") && !fileHasKind(sites, sc.File, "overlay-host")
-		hasStack, err := fileHasStack(app.Root, sc.File)
-		if err != nil {
-			return nil, err
-		}
 		p := planned{route: route, sc: sc}
-		if untracked && (sc.State.Name == "" || !hasStack) {
+		if untracked {
 			switch {
 			case route.File != "" && route.ExprEnd > route.ExprStart:
 				p.wrap = &wrapItem{File: route.File, Start: route.ExprStart, End: route.ExprEnd, Path: route.Path}
@@ -132,17 +122,20 @@ func planIntegrateFlutter(app *App, sites []extract.CallSite) ([]suggest.Suggest
 		}
 	}
 
-	// A hand-wrapped app (every route already returns AppStorysScreen) plans
-	// no wrap items, yet its wrapper file may still be missing — the docs'
-	// refresh is to delete lib/appstorys_screen.dart and re-run integrate.
-	// Its screens use the wrapper from their own files, so that alone is
-	// reason to offer the file back.
-	if len(wrapped) > 0 || flutterUsesWrapper(sites) {
+	if len(wrapped) > 0 {
 		w, err := flutterWrapSuggestions(app, wrapped)
 		if err != nil {
 			return nil, err
 		}
 		suggestions = append(suggestions, w...)
+	}
+
+	state, err := flutterWrapperState(app.Root, inv, sites)
+	if err != nil {
+		return nil, err
+	}
+	if len(wrapped) > 0 && state == wrapperMissing {
+		state = wrapperNone // flutterWrapSuggestions creates it
 	}
 
 	// trackScreen and overlayElements name AppStorys, which only resolves with
@@ -174,7 +167,7 @@ func planIntegrateFlutter(app *App, sites []extract.CallSite) ([]suggest.Suggest
 		}
 		suggestions = append(suggestions, imp...)
 	}
-	return suggestions, nil
+	return append(suggestions, flutterWrapperRefresh(state)...), nil
 }
 
 func flutterScreenTrackingSuggestion(root, stateClass, file, screenName string) (suggest.Suggestion, error) {
@@ -252,19 +245,6 @@ func fileCallsSDK(suggestions []suggest.Suggestion, file string) bool {
 	return false
 }
 
-// flutterUsesWrapper reports whether the app's code uses AppStorysScreen from
-// a file other than the wrapper itself: a screen wrapped by hand (or by a
-// previous integrate). It is how integrate still offers to create a deleted
-// lib/appstorys_screen.dart when every screen is already wrapped.
-func flutterUsesWrapper(sites []extract.CallSite) bool {
-	for _, s := range sites {
-		if s.Via == dart.ScreenWrapper && s.File != flutterWrapperFile {
-			return true
-		}
-	}
-	return false
-}
-
 // flutterWrapperFile is where integrate writes AppStorysScreen.
 const (
 	// wrapAnchorPrefix marks the two insertions of one wrap, which are
@@ -274,15 +254,18 @@ const (
 	flutterWrapperAnchor = "appstorys-screen-wrapper"
 )
 
-// flutterWrapperSource is AppStorysScreen: it tracks the screen in initState and
-// re-tracks on didPopNext (so a pushed route popping back does not leave the
-// popped screen's campaigns on this one), and hosts its campaigns and the
-// capture button inside the page, where the Navigator's Overlay (which the
-// SDK's layers need) is an ancestor. The RepaintBoundary is what the SDK's
-// screenshot looks for above the capture button; without one its fallback fails.
+// flutterWrapperSource is AppStorysScreen: it reports the screen to the SDK
+// each time it comes into view, which it works out from what Flutter tells any
+// widget (tickers, visibility, the routes around it) so that it holds in tabs
+// and nested navigators and needs nothing registered. It hosts the screen's
+// campaigns and the capture button inside the page, where the Navigator's
+// Overlay (which the SDK's layers need) is an ancestor. The RepaintBoundary is
+// what the SDK's screenshot looks for above the capture button; without one its
+// fallback fails. Changing it: see shippedFlutterWrappers.
 const flutterWrapperSource = `// Generated by appstorys-cli integrate. Tracks a screen with AppStorys and
 // hosts its campaigns; edit freely. Each route that shows a screen returns
 // AppStorysScreen(name: 'Screen name', child: TheScreen()).
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:appstorys_sdk_3_0/appstorys.dart';
 
@@ -298,47 +281,120 @@ class AppStorysScreen extends StatefulWidget {
   State<AppStorysScreen> createState() => _AppStorysScreenState();
 }
 
-class _AppStorysScreenState extends State<AppStorysScreen> with RouteAware {
+// The SDK shows the campaigns of the last screen it was told about, on every
+// screen that hosts campaigns. So a screen is reported each time it comes into
+// view, not only when it is first built: when the page above it closes, and
+// when its tab is selected. This needs no navigator observer.
+class _AppStorysScreenState extends State<AppStorysScreen> {
+  /// Every AppStorysScreen in the tree, oldest first.
+  static final List<_AppStorysScreenState> _screens = [];
+  static _AppStorysScreenState? _reported;
+  static bool _watching = false;
+
+  bool _uncovered = false;
+  bool _inView = false;
+  bool _checked = false;
   bool _tracked = false;
 
   @override
   void initState() {
     super.initState();
-    // After the first frame: trackScreen updates state that widgets already
-    // on screen listen to, which must not change while a frame is being
-    // built. The overlays are only built once the screen is tracked, so they
-    // never show the previous screen's campaigns.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      AppStorys.trackScreen(widget.name, context);
-      setState(() => _tracked = true);
-    });
+    _screens.add(this);
+    _watch();
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Subscribe to the SDK's route observer, so didPopNext fires when a route
-    // pushed above this screen pops back to it. AppStorys.routeObserver must be
-    // registered in the app's navigatorObservers for the callback to fire.
-    AppStorys.routeObserver.subscribe(this, ModalRoute.of(context)!);
+    // Flutter turns tickers off under a page that covers this one, and in the
+    // hidden tabs of most tab bars; IndexedStack hides its tabs with Visibility.
+    // ignore: deprecated_member_use (its replacement needs Flutter 3.35)
+    _uncovered = TickerMode.of(context) && Visibility.of(context);
   }
 
-  // A route that was pushed above this screen has popped: re-report this
-  // screen, so the SDK stops showing the popped screen's campaigns here.
-  // Without this, trackScreen runs once (in initState) and the SDK keeps the
-  // last screen's campaigns on every mounted host, so a campaign leaks onto
-  // every other screen the user visits.
   @override
-  void didPopNext() {
-    if (!mounted) return;
-    AppStorys.trackScreen(widget.name, context);
+  void didUpdateWidget(AppStorysScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.name != widget.name) _inView = _checked = false;
   }
 
   @override
   void dispose() {
-    AppStorys.routeObserver.unsubscribe(this);
+    _screens.remove(this);
+    _inView = false;
     super.dispose();
+  }
+
+  // Checks after each frame the app draws; it never asks for one itself.
+  // trackScreen updates state that widgets already on screen listen to, which
+  // must not change while a frame is being built.
+  static void _watch() {
+    if (_watching) return;
+    _watching = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _watching = false;
+      if (_screens.isEmpty) {
+        _reported = null;
+        return;
+      }
+      _watch();
+      _report();
+    });
+  }
+
+  static void _report() {
+    _AppStorysScreenState? next;
+    for (final screen in _screens) {
+      if (!screen._uncovered || screen._isScrolledAway) {
+        screen._inView = false;
+      } else if (!screen._inView && (!screen._checked || screen._isOnTop)) {
+        screen._inView = true;
+        next = screen; // the innermost, when several come into view together
+      }
+      screen._checked = true;
+    }
+    if (next == null && _reported?._inView == false) {
+      // The reported screen has gone, and uncovered one that was in view all
+      // along, such as the page behind a dialog.
+      _reported = null;
+      for (final screen in _screens) {
+        if (screen._inView) next = screen;
+      }
+    }
+    if (next == null) return;
+    _reported = next;
+    AppStorys.trackScreen(next.widget.name, next.context);
+    // The overlays are only built once the screen is tracked, so they never
+    // show the previous screen's campaigns.
+    if (!next._tracked) next._showOverlays();
+  }
+
+  void _showOverlays() => setState(() => _tracked = true);
+
+  /// Whether no page is above this one, in its own navigator or in one around
+  /// it. During a back swipe this page is already visible, but not on top.
+  bool get _isOnTop {
+    ModalRoute<Object?>? route = ModalRoute.of(context);
+    while (route != null) {
+      if (!route.isCurrent) return false;
+      final BuildContext? outer = route.navigator?.context;
+      route = outer == null ? null : ModalRoute.of(outer);
+    }
+    return true;
+  }
+
+  /// Whether this is in a page of a TabBarView or PageView that is kept alive
+  /// but no longer shown.
+  bool get _isScrolledAway {
+    bool away = false;
+    context.visitAncestorElements((element) {
+      if (element is RenderObjectElement) {
+        final ParentData? data = element.renderObject.parentData;
+        away = data is KeepAliveParentDataMixin && data.keptAlive;
+      }
+      return !away;
+    });
+    return away;
   }
 
   @override
@@ -526,18 +582,6 @@ func uniqueScreenNames(sites []extract.CallSite, configured map[string]string, n
 		out[i] = name
 	}
 	return out
-}
-
-// fileHasStack reports whether file has a Stack(children: [...]) the overlay
-// host can be added to.
-func fileHasStack(root, file string) (bool, error) {
-	tree, data, closeFn, err := parseDartFile(root, file)
-	if err != nil {
-		return false, err
-	}
-	defer closeFn()
-	_, ok := dart.StackChildrenInsertPoint(tree, data)
-	return ok, nil
 }
 
 // listSeparator is the comma a list element inserted at at needs: none after

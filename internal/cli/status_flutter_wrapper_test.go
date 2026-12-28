@@ -90,8 +90,8 @@ func TestStatusFlutterWrapperFailsWhenMissing(t *testing.T) {
 	if !strings.Contains(c.Next, "integrate") {
 		t.Errorf("screen.wrapper next = %q, want the integrate command", c.Next)
 	}
-	if !strings.Contains(c.Manual, "by hand") {
-		t.Errorf("screen.wrapper manual = %q, want the write-it-back-by-hand fallback", c.Manual)
+	if !strings.Contains(c.Manual, "--apply") {
+		t.Errorf("screen.wrapper manual = %q, want how to write it back", c.Manual)
 	}
 }
 
@@ -103,6 +103,20 @@ func TestStatusFlutterWrapperPassesWhenCurrent(t *testing.T) {
 	wantExit(t, err, ExitOK)
 
 	wantStatus(t, r, "screen.wrapper", CheckPass)
+}
+
+// The developer's own AppStorysScreen can be anywhere: nothing is missing.
+func TestStatusFlutterOwnWrapperElsewhere(t *testing.T) {
+	dir := flutterInitApp(t, strings.Replace(wrapperMain, "import 'appstorys_screen.dart'", "import 'tracking.dart'", 1), "5.0.4")
+	writeFile(t, dir, "lib/tracking.dart", oldWrapperSource)
+	r, err := runStatusJSON(t, dir)
+	wantExit(t, err, ExitOK)
+	if c := findCheck(r, "screen.wrapper"); c != nil {
+		t.Errorf("screen.wrapper = %+v, want no row", c)
+	}
+	if out := runRootCmd(t, dir, "integrate"); strings.Contains(out, flutterWrapperFile) {
+		t.Errorf("integrate offers a second AppStorysScreen:\n%s", out)
+	}
 }
 
 // An app that never uses the wrapper gets no screen.wrapper row at all.

@@ -465,16 +465,23 @@ screens:
 }
 
 // Best UI's course_info_screen: the Stack's last child has no trailing comma,
-// so the overlay host needs one before it.
+// so the overlay host needs one before it. The screen is tracked already: one that
+// isn't is wrapped instead.
 func TestOverlayIntoStackWithoutTrailingComma(t *testing.T) {
 	app, info := realApp(t, map[string]string{
 		"lib/routes.dart": "import 'course.dart';\nfinal r = MaterialApp(routes: {'/c': (context) => CoursePage()});\n",
 		"lib/course.dart": `import 'package:flutter/material.dart';
+import 'package:appstorys_sdk_3_0/appstorys.dart';
 class CoursePage extends StatefulWidget {
   @override
   State<CoursePage> createState() => _CoursePageState();
 }
 class _CoursePageState extends State<CoursePage> {
+  @override
+  void initState() {
+    super.initState();
+    AppStorys.trackScreen('Course', context);
+  }
   @override
   Widget build(BuildContext context) {
     return Stack(children: <Widget>[
