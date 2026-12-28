@@ -348,8 +348,8 @@ func TestInitInOneLineBody(t *testing.T) {
 		t.Errorf("android:\n%s", out)
 	}
 	ios := legacyIOS("5.0.6", "", "")
-	ios["Sources/A/App.swift"] = "import SwiftUI\n@main struct A: App {\n  init() { start() }\n  var body: some Scene { WindowGroup { Text(\"x\") } }\n}\n"
-	if out := runInit(t, ios); !strings.Contains(out, `userID: ""); start()`) {
+	ios["Sources/A/App.swift"] = "import SwiftUI\n@main struct A: App {\n  init() { start() }\n  var body: some Scene { MainScene() }\n}\n"
+	if out := runInit(t, ios); !strings.Contains(out, `userID: "YOUR_USER_ID"); start()`) {
 		t.Errorf("ios:\n%s", out)
 	}
 }

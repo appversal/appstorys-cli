@@ -41,7 +41,7 @@ func TestInitXcodeGen(t *testing.T) {
 			if g := extra["Sample.xcodeproj/project.pbxproj"]; g != "" && readRootFile(t, root, "Sample.xcodeproj/project.pbxproj") != g {
 				t.Error("the generated project was changed")
 			}
-			for _, want := range []string{"xcodegen generate", "APPSTORYS_API_TOKEN", "AppStorysAPIToken", "Build        not run: ", "Swift package, added to project.yml"} {
+			for _, want := range []string{"xcodegen generate", "YOUR_API_KEY", "Build        not run: ", "Swift package, added to project.yml"} {
 				if !strings.Contains(out, want) {
 					t.Errorf("no %q in\n%s", want, out)
 				}

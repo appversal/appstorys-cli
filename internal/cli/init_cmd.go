@@ -287,14 +287,9 @@ func planInit(app *App, supported []project.ProjectInfo) (initPlan, error) {
 			if dep.Status == CheckWarn {
 				manualNotes = append(manualNotes, "iOS: "+dep.Reason+": "+dep.Manual+".")
 			}
-			config, err := planInitSwiftConfig(app, len(s) > 0)
-			if err != nil {
-				return initPlan{}, err
-			}
 			sdkVersion = deps.Version
 			suggestions = append(suggestions, s...)
 			suggestions = append(suggestions, deps.Suggestions...)
-			suggestions = append(suggestions, config.Suggestions...)
 			// The key comes first: without it the app builds and does
 			// nothing. Every run says so until the developer confirms it.
 			var steps []string
@@ -307,21 +302,14 @@ func planInit(app *App, supported []project.ProjectInfo) (initPlan, error) {
 				if key != "" {
 					steps = append(steps, key)
 				}
-			case config.Xcconfig != "":
-				// The CLI wired the build settings; what is left is the
-				// key itself, which it never chooses, reads or stores.
-				steps = append(steps, fmt.Sprintf(iosPasteKeyStep, config.Xcconfig, iosKeySetting))
 			case app.Config.Init.TokenExpr != "":
 				steps = append(steps, iosTokenExprStep)
-			case deps.XcodeGen:
-				steps = append(steps, xcodeGenKeyStep)
 			default:
-				steps = append(steps, iosManualSteps)
+				steps = append(steps, fmt.Sprintf(iosKeyStep, s[0].File))
 			}
 			if len(s) > 0 && app.Config.Init.UserIDExpr == "" {
-				steps = append(steps, iosUserIDStep)
+				steps = append(steps, fmt.Sprintf(iosUserIDStep, s[0].File))
 			}
-			steps = append(steps, config.Steps...)
 			if deps.Manual {
 				switch {
 				case deps.Tuist:

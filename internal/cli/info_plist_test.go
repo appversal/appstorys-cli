@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,12 +23,9 @@ const (
 // own without the entry. edit changes its project file, call its init's key.
 func ownPlistApp(t *testing.T, edit func(string) string, call string) string {
 	t.Helper()
-	root := filepath.Join(t.TempDir(), "app")
-	copyDir(t, xcodeprojBuildable, root)
-	writeFile(t, root, samplePbx, strings.ReplaceAll(readRootFile(t, root, samplePbx), "GENERATE_INFOPLIST_FILE = YES;", `INFOPLIST_FILE = "Sample/My Info.plist";`))
+	root := keyFileOwnPlist(t, "Sample/My Info.plist")
 	writeFile(t, root, "Sample/My Info.plist", plistEmpty)
 	gitInitCommit(t, root)
-	runRootCmd(t, root, "init", "--apply")
 	if edit != nil {
 		writeFile(t, root, samplePbx, edit(readRootFile(t, root, samplePbx)))
 	}
@@ -36,6 +34,20 @@ func ownPlistApp(t *testing.T, edit func(string) string, call string) string {
 		i, j := strings.Index(src, "(Bundle.main.object"), strings.Index(src, `?? ""`)+len(`?? ""`)
 		writeFile(t, root, sampleSwift, src[:i]+call+src[j:])
 	}
+	return root
+}
+
+// keyFileOwnPlist is xcodeprojKeyFile for a target with an Info.plist of its own,
+// named by setting.
+func keyFileOwnPlist(t *testing.T, setting string) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "app")
+	copyDir(t, xcodeprojKeyFile, root)
+	if err := os.Remove(filepath.Join(root, iosPlistName)); err != nil { // 1.0.1 wrote none for such a target
+		t.Fatal(err)
+	}
+	src := strings.ReplaceAll(readRootFile(t, root, samplePbx), "GENERATE_INFOPLIST_FILE = YES;", "")
+	writeFile(t, root, samplePbx, strings.ReplaceAll(src, "INFOPLIST_FILE = "+iosPlistName+";", `INFOPLIST_FILE = "`+setting+`";`))
 	return root
 }
 
@@ -455,16 +467,14 @@ func TestInitSaysWhatStatusSaysOfTheKey(t *testing.T) {
 	}
 }
 
-// The first run asks for the entry only when it isn't there.
-func TestFirstInitLooksForTheEntry(t *testing.T) {
-	for plist, want := range map[string]bool{plistEmpty: true, plistFilled: false} {
-		root := filepath.Join(t.TempDir(), "app")
-		copyDir(t, xcodeprojBuildable, root)
-		writeFile(t, root, samplePbx, strings.ReplaceAll(readRootFile(t, root, samplePbx), "GENERATE_INFOPLIST_FILE = YES;", "INFOPLIST_FILE = Sample/Info.plist;"))
-		writeFile(t, root, "Sample/Info.plist", plist)
-		if out, _ := runForCode(t, root, "init"); strings.Contains(out, addsEntry) != want {
-			t.Errorf("asks for the entry: want %v, in\n%s", want, out)
-		}
+// The first run asks for no entry: the call it writes doesn't read one.
+func TestFirstInitAsksForNoEntry(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "app")
+	copyDir(t, xcodeprojBuildable, root)
+	writeFile(t, root, samplePbx, strings.ReplaceAll(readRootFile(t, root, samplePbx), "GENERATE_INFOPLIST_FILE = YES;", "INFOPLIST_FILE = Sample/Info.plist;"))
+	writeFile(t, root, "Sample/Info.plist", plistEmpty)
+	if out, _ := runForCode(t, root, "init"); strings.Contains(out, addsEntry) || !strings.Contains(out, "YOUR_API_KEY") {
+		t.Errorf("asks for the entry, or not for the key, in\n%s", out)
 	}
 }
 
@@ -476,12 +486,12 @@ func TestAnOldSDKInAGeneratedProject(t *testing.T) {
 		files map[string]string
 		want  []string
 	}{
-		"XcodeGen": {map[string]string{"project.yml": "name: A\npackages:\n  AppStorys_iOS:\n    url: https://github.com/appversal/Appstorys_iOS\n    exactVersion: 5.0.0\ntargets:\n  A:\n    type: application\n    platform: iOS\n    sources: [A]\n    dependencies:\n      - package: AppStorys_iOS\n"}, []string{"5.0.6", "project.yml", "xcodegen generate"}},
+		"XcodeGen": {map[string]string{"project.yml": "name: A\npackages:\n  AppStorys_iOS:\n    url: https://github.com/appversal/Appstorys_iOS\n    exactVersion: 5.0.0\ntargets:\n  A:\n    type: application\n    platform: iOS\n    sources: [A]\n    dependencies:\n      - package: AppStorys_iOS\n"}, []string{"5.0.7", "project.yml", "xcodegen generate"}},
 		"Tuist": {map[string]string{
 			"Tuist.swift":         "import ProjectDescription\nlet tuist = Tuist()\n",
 			"Tuist/Package.swift": "import PackageDescription\nlet package = Package(name: \"A\", dependencies: [.package(url: \"https://github.com/appversal/Appstorys_iOS\", exact: \"5.0.0\")])\n",
 			"Project.swift":       "import ProjectDescription\nlet project = Project(name: \"A\", targets: [.target(name: \"A\", destinations: .iOS, product: .app, bundleId: \"a\", sources: [\"A/**\"], dependencies: [.external(name: \"AppStorys_iOS\")])])\n",
-		}, []string{"5.0.6", "tuist install", "tuist generate"}},
+		}, []string{"5.0.7", "tuist install", "tuist generate"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tc.files["A/App.swift"] = app
@@ -506,7 +516,7 @@ func TestADeclaredIOSMinimumIsNotAKnownVersion(t *testing.T) {
 	root := setupApp(t)
 	runRootCmd(t, root, "init", "--apply")
 	src := readRootFile(t, root, samplePbx)
-	old := strings.Replace(src, "minimumVersion = 5.0.6", "minimumVersion = 5.0.4", 1)
+	old := strings.Replace(src, "minimumVersion = 5.0.7", "minimumVersion = 5.0.4", 1)
 	if old == src {
 		t.Fatalf("no minimumVersion in\n%s", src)
 	}

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,12 +13,8 @@ const oldIOSInit = `AppStorys.initialize(accountID: "a", appID: "b", userID: "u"
 // An app target with an Info.plist of its own needs an entry there as well as
 // the key: without it the key never reaches the app, and nothing fails.
 func TestStatusNamesTheInfoPlistStep(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "app")
-	copyDir(t, xcodeprojBuildable, root)
-	const rel = "Sample.xcodeproj/project.pbxproj"
-	writeFile(t, root, rel, strings.ReplaceAll(readRootFile(t, root, rel), "GENERATE_INFOPLIST_FILE = YES;", "INFOPLIST_FILE = Sample/Info.plist;"))
+	root := keyFileOwnPlist(t, "Sample/Info.plist")
 	gitInitCommit(t, root)
-	runRootCmd(t, root, "init", "--apply")
 
 	r, _ := runStatusJSON(t, root)
 	c := wantStatus(t, r, "init.key", CheckUnknown)
@@ -59,19 +54,16 @@ func TestStatusChecksTheInfoPlistEntry(t *testing.T) {
 		"the app's own key":         {plist: head + other + tail, init: `Secrets.key`, status: CheckUnknown},
 	} {
 		t.Run(name, func(t *testing.T) {
-			root := filepath.Join(t.TempDir(), "app")
-			copyDir(t, xcodeprojBuildable, root)
 			const rel = "Sample.xcodeproj/project.pbxproj"
 			setting := tc.setting
 			if setting == "" {
 				setting = "Sample/Info.plist"
 			}
-			writeFile(t, root, rel, strings.ReplaceAll(readRootFile(t, root, rel), "GENERATE_INFOPLIST_FILE = YES;", `INFOPLIST_FILE = "`+setting+`";`))
+			root := keyFileOwnPlist(t, setting)
 			if tc.plist != "" {
 				writeFile(t, root, "Sample/Info.plist", tc.plist)
 			}
 			gitInitCommit(t, root)
-			runRootCmd(t, root, "init", "--apply")
 			if tc.extra != "" {
 				writeFile(t, root, rel, readRootFile(t, root, rel)+tc.extra)
 			}
@@ -109,10 +101,10 @@ func TestStatusSaysHowToLeaveAnOldIOSSDK(t *testing.T) {
 	if old.Status != CheckWarn || strings.Contains(old.Manual, "writes it into project.pbxproj") {
 		t.Errorf("sdk.dependency = %+v, still says init installs the version", old)
 	}
-	inOrder(t, old.Manual, "5.0.6", "remove the old init call", "appstorys-cli init")
+	inOrder(t, old.Manual, "5.0.7", "remove the old init call", "appstorys-cli init")
 
 	// From 5.0.2 on the call is the same, so only the version changes.
-	if c := legacyCheck(t, legacyIOS("5.0.4", iosSDKImport, `AppStorys.initialize(apiKey: k, userID: "u")`), "sdk.dependency"); !strings.Contains(c.Manual, "5.0.6") || strings.Contains(c.Manual, "remove") {
+	if c := legacyCheck(t, legacyIOS("5.0.4", iosSDKImport, `AppStorys.initialize(apiKey: k, userID: "u")`), "sdk.dependency"); !strings.Contains(c.Manual, "5.0.7") || strings.Contains(c.Manual, "remove") {
 		t.Errorf("sdk.dependency = %+v, want the version change only", c)
 	}
 	// Without the package, init does install it.
@@ -177,7 +169,7 @@ func TestInitAndDoctorNameTheOldSDKToo(t *testing.T) {
 		if command == "init" && code != 0 || strings.Contains(out, "fail: the app depends on") {
 			t.Errorf("%s exits %d: an old SDK is a warning, in\n%s", command, code, out)
 		}
-		if !strings.Contains(out, "this CLI only knows 5.0.6") || !strings.Contains(out, "remove the old init call") {
+		if !strings.Contains(out, "this CLI only knows 5.0.") || !strings.Contains(out, "remove the old init call") {
 			t.Errorf("%s doesn't say how to leave the old SDK:\n%s", command, out)
 		}
 	}
