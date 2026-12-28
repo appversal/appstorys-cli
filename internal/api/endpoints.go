@@ -28,6 +28,7 @@ const (
 	pathToken               = "/o/token/"
 	pathWhoAmI              = "/api/v1/cli/whoami/"
 	pathIntegrationReports  = "/api/v1/cli/integration-reports/"
+	pathAPIKeys             = "/api/v1/cli/api-keys/"
 )
 
 // Scope is the OAuth scope the CLI token carries.

@@ -41,6 +41,12 @@ type fakeBackend struct {
 	calls     map[string][]string
 	// captureRefused makes enable/disable answer 207 with nothing updated.
 	captureRefused bool
+	// apiKeys is what GET /api/v1/cli/api-keys/ returns; apiKeyCreateStatus
+	// makes POST create fail with that status; apiKeyNoToken makes the
+	// create answer omit the one-time token.
+	apiKeys            []map[string]any
+	apiKeyCreateStatus int
+	apiKeyNoToken      bool
 }
 
 func (b *fakeBackend) called(path string) []string {
@@ -112,6 +118,54 @@ func newFakeBackend(t *testing.T) *fakeBackend {
 	})
 	mux.HandleFunc("/api/v1/users/list-test-users/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"test_users": b.testUsers})
+	})
+	apiKeysPath := "/api/v1/cli/api-keys/"
+	mux.HandleFunc(apiKeysPath, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok-1" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.URL.Path == apiKeysPath && r.Method == http.MethodGet:
+			list := b.apiKeys
+			if list == nil {
+				list = []map[string]any{}
+			}
+			writeJSON(w, list)
+		case r.URL.Path == apiKeysPath && r.Method == http.MethodPost:
+			record(r)
+			if b.apiKeyCreateStatus != 0 {
+				http.Error(w, "nope", b.apiKeyCreateStatus)
+				return
+			}
+			created := map[string]any{
+				"id": "key-uuid-1", "key_id": "abcd1234abcd1234", "name": "laptop",
+				"scopes": []string{}, "created_at": "2026-12-28T10:00:00Z",
+				"is_active": true, "token": "apstr_live_abcd1234abcd1234_sec-ret",
+			}
+			if b.apiKeyNoToken {
+				delete(created, "token")
+			}
+			writeJSON(w, created)
+		case strings.HasSuffix(r.URL.Path, "/revoke/"):
+			record(r)
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, apiKeysPath), "/revoke/")
+			for _, k := range b.apiKeys {
+				if k["id"] == id {
+					revoked := map[string]any{}
+					for key, v := range k {
+						revoked[key] = v
+					}
+					revoked["revoked_at"] = "2026-12-28T11:00:00Z"
+					revoked["is_active"] = false
+					writeJSON(w, revoked)
+					return
+				}
+			}
+			http.NotFound(w, r)
+		default:
+			http.NotFound(w, r)
+		}
 	})
 	for _, p := range []string{"/api/v1/users/add-test-users/", "/api/v1/users/enable-screen-capture/", "/api/v1/users/disable-screen-capture/"} {
 		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
