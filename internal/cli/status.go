@@ -2,6 +2,8 @@ package cli
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,8 +30,8 @@ const (
 // across runs and CLI versions, so a check can be tracked over time:
 // "sdk.dependency", "init.present", "init.single", "init.location",
 // "sdk.requirements" and "screens.unread" (React Native), "sdk.import", "sdk.other",
-// "init.arguments", "init.key", "events.unread" (not Flutter),
-// "screen.tracked:<screen>", "screen.overlay:<screen>", "lint" and
+// "init.arguments", "init.key", "events.unread" (not Flutter), "screen.wrapper"
+// (Flutter), "screen.tracked:<screen>", "screen.overlay:<screen>", "lint" and
 // "lint.<rule>[:<name>]".
 type StatusCheck struct {
 	ID       string
@@ -176,6 +178,11 @@ func statusPlatform(app *App, info project.ProjectInfo) ([]StatusCheck, []extrac
 	}
 	checks = append(checks, key...)
 	checks = append(checks, screenChecks(info.Platform, doctor, suggestions, cmd, skippedNote(app, info))...)
+	if info.Platform == project.Flutter {
+		if wrapper := flutterWrapperCheck(app, sites, cmd); wrapper != nil {
+			checks = append(checks, *wrapper)
+		}
+	}
 	if info.Platform != project.Flutter {
 		checks = append(checks, eventsUnreadCheck(sites))
 	}
@@ -663,6 +670,55 @@ func screenDiscoveryScope(p project.Platform) string {
 	default:
 		return "no screens on this platform yet"
 	}
+}
+
+// flutterWrapperCheck is the generated Flutter wrapper's check: an app that
+// wraps screens in AppStorysScreen must carry the current lib/appstorys_screen.dart,
+// which re-tracks when a pushed route pops back. The file is written once and
+// never overwritten by integrate, so an app upgraded from an older CLI keeps a
+// wrapper that predates the pop-back re-track — a campaign leak status used to
+// pass silently. The row is omitted when the app does not use the wrapper.
+func flutterWrapperCheck(app *App, sites []extract.CallSite, cmd func(string) string) *StatusCheck {
+	uses := slices.ContainsFunc(sites, func(s extract.CallSite) bool {
+		return s.Via == "AppStorysScreen" && s.File != flutterWrapperFile
+	})
+	if !uses {
+		return nil
+	}
+	c := &StatusCheck{
+		ID:    "screen.wrapper",
+		Title: "AppStorysScreen re-tracks when a pushed route pops back",
+		File:  flutterWrapperFile,
+	}
+	data, err := os.ReadFile(filepath.Join(app.Root, flutterWrapperFile))
+	if os.IsNotExist(err) {
+		c.Status = CheckFail
+		c.Reason = "the app wraps screens in AppStorysScreen but " + flutterWrapperFile + " is missing, so the app does not compile"
+		c.Next = cmd("integrate --apply")
+		c.Manual = "or write " + flutterWrapperFile + " back by hand (the current wrapper is what `integrate` writes into an app that has none)"
+		return c
+	}
+	if err != nil {
+		c.Status = CheckUnknown
+		c.Reason = flutterWrapperFile + " could not be read: " + err.Error()
+		c.Manual = "check by hand that it re-tracks on pop-back"
+		return c
+	}
+	var missing []string
+	for _, marker := range []string{"RouteAware", "didPopNext", "AppStorys.routeObserver"} {
+		if !strings.Contains(string(data), marker) {
+			missing = append(missing, marker)
+		}
+	}
+	if len(missing) > 0 {
+		c.Status = CheckWarn
+		c.Reason = "the wrapper predates the pop-back re-track (no " + strings.Join(missing, ", ") + "), so a campaign on a pushed screen stays on the screens below it after Back"
+		c.Manual = "delete " + flutterWrapperFile + " and re-run `integrate` (which restores the current one), or add the re-track by hand (mix in RouteAware, re-track in didPopNext, subscribe AppStorys.routeObserver)"
+		return c
+	}
+	c.Status = CheckPass
+	c.Reason = "the wrapper re-tracks on didPopNext and subscribes AppStorys.routeObserver"
+	return c
 }
 
 // fixFor returns the command previewing the integrate suggestion for
