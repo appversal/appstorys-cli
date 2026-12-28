@@ -64,7 +64,7 @@ func TestSetupApplies(t *testing.T) {
 		t.Errorf("exit %d", code)
 	}
 	inOrder(t, out, "report — setup --apply", "Steps        init: done", "integrate: done", "build: done", "run: done",
-		"Installed", "Init call", "Overlays", `"Home"`, "Sample/HomeView.swift", "Still yours", "AppStorys.xcconfig", "Build        passed", "Run          passed")
+		"Installed", "Init call", "Overlays", `"Home"`, "Sample/HomeView.swift", "Still yours", "YOUR_API_KEY", "Build        passed", "Run          passed")
 	if n := strings.Count(out, "Integration report"); n != 1 {
 		t.Errorf("%d reports", n)
 	}

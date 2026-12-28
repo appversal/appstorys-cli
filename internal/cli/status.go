@@ -28,7 +28,7 @@ const (
 // across runs and CLI versions, so a check can be tracked over time:
 // "sdk.dependency", "init.present", "init.single", "init.location",
 // "sdk.requirements" and "screens.unread" (React Native), "sdk.import", "sdk.other",
-// "init.arguments", "init.key", "events.unread" (not Flutter),
+// "init.arguments", "init.key", "init.user_id" (iOS, a placeholder), "events.unread" (not Flutter),
 // "screen.tracked:<screen>", "screen.overlay:<screen>", "lint" and
 // "lint.<rule>[:<name>]".
 type StatusCheck struct {

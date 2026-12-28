@@ -88,15 +88,15 @@ func TestPlanInitSwiftDependencyWiresAnXcodeProject(t *testing.T) {
 	if found == nil {
 		t.Fatalf("after applying, SwiftPackages() = %+v, want %s", pkgs, appStorysProductName)
 	}
-	if found.Version != "5.0.6" {
-		t.Errorf("resolved version = %q, want 5.0.6 (the requirement written)", found.Version)
+	if found.Version != "5.0.7" {
+		t.Errorf("resolved version = %q, want 5.0.7 (the requirement written)", found.Version)
 	}
 
 	// Every piece the linker needs, in the file the CLI wrote.
 	for _, want := range []string{
 		"isa = XCRemoteSwiftPackageReference;",
 		"repositoryURL = \"https://github.com/appversal/Appstorys_iOS\";",
-		"minimumVersion = 5.0.6;",
+		"minimumVersion = 5.0.7;",
 		"isa = XCSwiftPackageProductDependency;",
 		"productName = AppStorys_iOS;",
 		"productRef = ",

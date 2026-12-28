@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -156,11 +155,7 @@ func TestKeyIsConfirmedOnEveryPlatform(t *testing.T) {
 // Running init again must still say where the key goes: the first run's report
 // is the only other place that does.
 func TestInitRepeatsTheKeyStep(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "app")
-	copyDir(t, xcodeprojBuildable, root)
-	gitInitCommit(t, root)
-	runRootCmd(t, root, "init", "--apply")
-	gitCommitNew(t, root)
+	root := keyFileApp(t)
 
 	for range 2 {
 		out := runRootCmd(t, root, "init")
@@ -181,21 +176,15 @@ func TestInitRepeatsTheKeyStep(t *testing.T) {
 	}
 }
 
-// An app target with an Info.plist of its own has a second manual step, which a
-// later run repeats too.
+// An app target with an Info.plist of its own has a second manual step, which
+// init repeats too.
 func TestInitRepeatsTheInfoPlistStep(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "app")
-	copyDir(t, xcodeprojBuildable, root)
+	root := keyFileApp(t)
 	const rel = "Sample.xcodeproj/project.pbxproj"
-	pbx := readRootFile(t, root, rel)
-	writeFile(t, root, rel, strings.ReplaceAll(pbx, "GENERATE_INFOPLIST_FILE = YES;", "INFOPLIST_FILE = Sample/Info.plist;"))
-	gitInitCommit(t, root)
+	writeFile(t, root, rel, strings.ReplaceAll(readRootFile(t, root, rel), "INFOPLIST_FILE = AppStorys-Info.plist;", "INFOPLIST_FILE = Sample/Info.plist;"))
 	const step = "add the key AppStorysAPIToken with the value $(APPSTORYS_API_TOKEN) to Sample/Info.plist"
-	if out := runRootCmd(t, root, "init", "--apply"); !strings.Contains(out, step) {
-		t.Fatalf("no Info.plist step in the first run:\n%s", out)
-	}
 	if out := runRootCmd(t, root, "init"); !strings.Contains(out, step) {
-		t.Errorf("no Info.plist step in the second:\n%s", out)
+		t.Errorf("no Info.plist step:\n%s", out)
 	}
 }
 

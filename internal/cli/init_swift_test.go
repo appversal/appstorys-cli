@@ -59,11 +59,11 @@ func TestPlanInitSwiftProposesTheSDKsCall(t *testing.T) {
 		t.Fatalf("planInitSwift() = %+v, want 1 suggestion", sugs)
 	}
 	s := sugs[0]
-	if !strings.Contains(s.Snippet, "AppStorys.initialize(apiKey: ") {
+	if !strings.Contains(s.Snippet, "AppStorys.initialize(\n") {
 		t.Errorf("snippet = %q, want the apiKey call", s.Snippet)
 	}
-	if !strings.Contains(s.Snippet, "AppStorysAPIToken") {
-		t.Errorf("snippet = %q, want the build-time key expression", s.Snippet)
+	if !strings.Contains(s.Snippet, `apiKey: "YOUR_API_KEY"`) {
+		t.Errorf("snippet = %q, want the placeholder", s.Snippet)
 	}
 	for _, wrong := range []string{"accountID", "appID"} {
 		if strings.Contains(s.Snippet, wrong) {
@@ -77,8 +77,7 @@ func TestPlanInitSwiftProposesTheSDKsCall(t *testing.T) {
 	}
 }
 
-// The key is a secret, so the call reads a build-time value — and the developer
-// can point it at their own wrapper.
+// The developer can keep the key out of the source, behind their own expression.
 func TestPlanInitSwiftHonoursTokenExpr(t *testing.T) {
 	app := testApp(t, writeFiles(t, swiftAppFixture()))
 	const expr = "Secrets.appstorysKey"
@@ -88,12 +87,13 @@ func TestPlanInitSwiftHonoursTokenExpr(t *testing.T) {
 	if len(sugs) != 1 {
 		t.Fatalf("planInitSwift() = %+v, want 1 suggestion", sugs)
 	}
-	if !strings.Contains(sugs[0].Snippet, "AppStorys.initialize(apiKey: "+expr+", userID: ") {
+	if !strings.Contains(sugs[0].Snippet, "apiKey: "+expr+",\n") {
 		t.Errorf("snippet = %q, want init.token_expr to supply the key expression", sugs[0].Snippet)
 	}
 }
 
-// An app that already has an init gets the call inside it, not a second init.
+// An app that already has an init, and no root view the CLI can find, gets the
+// call inside it, not a second init.
 func TestPlanInitSwiftUsesTheExistingInit(t *testing.T) {
 	files := swiftAppFixture()
 	files["Sources/T/App.swift"] = `import SwiftUI
@@ -105,7 +105,7 @@ struct MyApp: App {
     }
 
     var body: some Scene {
-        WindowGroup { ContentView() }
+        MainScene()
     }
 }
 `
@@ -217,7 +217,7 @@ func TestPlanInitSwiftImportsTheSDKModule(t *testing.T) {
 			if !strings.HasPrefix(got, c.want) {
 				t.Errorf("the written file starts\n%s\nwant it to start\n%s", got, c.want)
 			}
-			if !strings.Contains(got, "AppStorys.initialize(apiKey: ") {
+			if !strings.Contains(got, "AppStorys.initialize(\n") {
 				t.Errorf("the written file has no init call:\n%s", got)
 			}
 			// A second plan has nothing left to add: the call is there, and so is

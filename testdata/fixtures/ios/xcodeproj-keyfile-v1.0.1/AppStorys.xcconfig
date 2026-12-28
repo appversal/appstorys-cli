@@ -1,0 +1,9 @@
+// AppStorys SDK configuration, written by appstorys-cli init.
+//
+// Paste your AppStorys API key after the = sign. The app's init call reads it
+// from the AppStorysAPIToken Info.plist key, which AppStorys-Info.plist fills
+// from this value. An app with an Info.plist of its own needs that key added
+// there, with the value $(APPSTORYS_API_TOKEN).
+// If this repository is public, keep the key out of it: leave this line empty
+// here and set APPSTORYS_API_TOKEN in a file you do not commit, or in CI.
+APPSTORYS_API_TOKEN =

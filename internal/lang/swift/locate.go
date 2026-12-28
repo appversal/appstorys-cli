@@ -104,7 +104,8 @@ func functionBodyStart(fn *sitter.Node) (int, bool) {
 // LocateWindowGroupContent returns the byte offset just before the
 // closing brace of a SwiftUI `WindowGroup { ... }` closure, so a view
 // modifier can be appended to the root view. found is false when there
-// is no WindowGroup call.
+// is no WindowGroup call, or its content ends in a branch or another
+// statement, which takes no modifier.
 func LocateWindowGroupContent(tree *sitter.Tree, src []byte) (int, bool) {
 	var found int
 	ok := false
@@ -119,7 +120,7 @@ func LocateWindowGroupContent(tree *sitter.Tree, src []byte) (int, bool) {
 					if lam := findChildKind(suffix, "lambda_literal"); lam != nil {
 						// Right after the root view expression, so a
 						// modifier chain appends cleanly.
-						if last := lastExpression(lam); last != nil {
+						if last := lastExpression(lam); last != nil && !strings.HasSuffix(last.Kind(), "_statement") {
 							found, ok = int(last.EndByte()), true
 							return
 						}
@@ -133,6 +134,12 @@ func LocateWindowGroupContent(tree *sitter.Tree, src []byte) (int, bool) {
 	}
 	walk(tree.RootNode())
 	return found, ok
+}
+
+// InType reports whether offset is inside the declaration of the type name.
+func InType(tree *sitter.Tree, src []byte, name string, offset int) bool {
+	n := findClassNode(tree, src, name)
+	return n != nil && int(n.StartByte()) <= offset && offset <= int(n.EndByte())
 }
 
 // lastExpression returns the end-most expression of a closure body.
@@ -410,8 +417,8 @@ func LineIndent(src []byte, offset int) string {
 
 // ModifierIndent is the indentation for a view modifier appended at offset,
 // the end of a view expression: the same as the expression's last line when
-// that line is already a modifier (`.padding()`), one step deeper than it
-// otherwise.
+// that line is already a modifier (`.padding()`) or closes one that is spread
+// over lines (`.task {`), one step deeper than it otherwise.
 func ModifierIndent(src []byte, offset int) string {
 	if offset > len(src) {
 		offset = len(src)
@@ -419,8 +426,22 @@ func ModifierIndent(src []byte, offset int) string {
 	start := strings.LastIndexByte(string(src[:offset]), '\n') + 1
 	line := strings.TrimLeft(string(src[start:offset]), " \t")
 	indent := LineIndent(src, offset)
-	if strings.HasPrefix(line, ".") || strings.HasPrefix(line, "#endif") {
+	if strings.HasPrefix(line, ".") || strings.HasPrefix(line, "#endif") || strings.HasPrefix(line, "}") && closesModifier(string(src[:start]), indent) {
 		return indent
 	}
 	return indent + IndentUnit(src)
+}
+
+// closesModifier reports whether the block that ends below above, at indent, was
+// opened by a modifier: the last line of above at that indent is one.
+func closesModifier(above, indent string) bool {
+	lines := strings.Split(strings.TrimSuffix(above, "\n"), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		rest, ok := strings.CutPrefix(lines[i], indent)
+		if !ok || rest == "" || strings.ContainsAny(rest[:1], " \t}#/") {
+			continue
+		}
+		return rest[0] == '.'
+	}
+	return false
 }

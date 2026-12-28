@@ -1,8 +1,8 @@
 platform: ios
-sdk_version: "5.0.6"
-# Its .swiftinterface was compared with 5.0.6's: the same public calls and
-# parameters (it adds two optional fields to what a campaign can carry).
-also_supported: ["5.0.7"]
+sdk_version: "5.0.7"
+# 5.0.7's .swiftinterface was compared with its: the same public calls and
+# parameters (5.0.7 adds two optional fields to what a campaign can carry).
+also_supported: ["5.0.6"]
 import: AppStorys_iOS
 receivers: [AppStorys]
 # Generated from the released xcframework's .swiftinterface

@@ -17,18 +17,21 @@ import (
 type iosKeySource int
 
 const (
-	iosNoKey      iosKeySource = iota // no init call passes what its SDK takes
-	iosEmptyKey                       // an empty string
-	iosLiteral                        // a string in the source; both, for ids
-	iosPlist                          // the Info.plist key init's wiring fills, and nothing else
-	iosMaybePlist                     // the source names that key, but the call may have another
-	iosOwnKey                         // the app's own expression
+	iosNoKey       iosKeySource = iota // no init call passes what its SDK takes
+	iosEmptyKey                        // an empty string
+	iosPlaceholder                     // the documentation's stand-in for it
+	iosLiteral                         // a string in the source; both, for ids
+	iosPlist                           // the Info.plist key init's wiring fills, and nothing else
+	iosMaybePlist                      // the source names that key, but the call may have another
+	iosOwnKey                          // the app's own expression
 )
 
 // iosKeyRead says where the app's init call gets its key, or, with ids, the app
 // and account ids an SDK before 5.0.2 takes. On a later one those are no key:
 // init.arguments fails the call.
-func iosKeyRead(app *App, sites []extract.CallSite) (source iosKeySource, ids bool, at extract.CallSite, err error) {
+//
+// user reports whether the call passes a stand-in for the user's id.
+func iosKeyRead(app *App, sites []extract.CallSite) (source iosKeySource, ids, user bool, at extract.CallSite, err error) {
 	var files []string
 	for _, s := range sites {
 		if s.Kind == "init" {
@@ -36,11 +39,11 @@ func iosKeyRead(app *App, sites []extract.CallSite) (source iosKeySource, ids bo
 		}
 	}
 	if len(files) == 0 {
-		return iosNoKey, false, at, nil
+		return iosNoKey, false, false, at, nil
 	}
 	version, err := sdkVersionInUse(app, project.IOS)
 	if err != nil {
-		return iosNoKey, false, at, err
+		return iosNoKey, false, false, at, err
 	}
 	takesKey := atLeast(version, [3]int{5, 0, 2})
 	err = eachCall(app.Root, project.IOS, files, func(file string, c extract.CallExpr, src []byte) {
@@ -65,9 +68,14 @@ func iosKeyRead(app *App, sites []extract.CallSite) (source iosKeySource, ids bo
 				continue
 			}
 			at = s
+			for _, a := range c.Args {
+				user = user || a.Name == "userID" && placeholder(argSource(a, src))
+			}
 			switch empty, literal := literalArgs(project.IOS, passed, src); {
 			case empty:
 				source = iosEmptyKey
+			case slices.ContainsFunc(passed, func(a extract.Arg) bool { return placeholder(argSource(a, src)) }):
+				source = iosPlaceholder
 			case literal && (!ids || len(passed) > 1):
 				source = iosLiteral
 			case !ids && readsOnlyInfoPlist(c.Node, argSource(passed[0], src), src):
@@ -80,7 +88,14 @@ func iosKeyRead(app *App, sites []extract.CallSite) (source iosKeySource, ids bo
 			return
 		}
 	})
-	return source, ids, at, err
+	return source, ids, user, at, err
+}
+
+// placeholder reports whether text, an argument as the source has it, is a string
+// that stands for a value still to be filled in, such as "YOUR_API_KEY".
+func placeholder(text string) bool {
+	text = strings.ToUpper(strings.Trim(strings.TrimSpace(text), "\"'`<>"))
+	return strings.HasPrefix(text, "YOUR_") || strings.HasPrefix(text, "YOUR-") || strings.HasPrefix(text, "YOUR ")
 }
 
 // literalArgs reports whether one of args is an empty string, and whether all are
@@ -100,7 +115,7 @@ func literalArgs(p project.Platform, args []extract.Arg, src []byte) (empty, lit
 // confirms it in the config. A key it can see is missing, or an Info.plist
 // without the entry that carries it, fails whatever the config says.
 func iosKeyCheck(app *App, sites []extract.CallSite) ([]StatusCheck, error) {
-	source, ids, at, err := iosKeyRead(app, sites)
+	source, ids, user, at, err := iosKeyRead(app, sites)
 	if err != nil || source == iosNoKey {
 		return nil, err
 	}
@@ -124,6 +139,10 @@ func iosKeyCheck(app *App, sites []extract.CallSite) ([]StatusCheck, error) {
 		c.Status = CheckFail
 		c.Reason = "the init call passes " + w.empty + ": the app runs, and the SDK does nothing"
 		c.Manual = "pass " + w.it + " from a build setting or your own configuration, not a string in the source"
+	case source == iosPlaceholder:
+		c.Status = CheckFail
+		c.Reason = "the init call passes a placeholder, not " + w.it + ": the app runs, and the SDK does nothing"
+		c.Manual = "replace it with the value from the AppStorys dashboard"
 	case source == iosLiteral || app.Config.Init.KeyConfirmed:
 	default:
 		c.Status = CheckUnknown
@@ -144,7 +163,13 @@ func iosKeyCheck(app *App, sites []extract.CallSite) ([]StatusCheck, error) {
 		}
 		c.Manual = where + ", then " + confirmKey
 	}
-	return []StatusCheck{c}, nil
+	checks := []StatusCheck{c}
+	if user {
+		checks = append(checks, StatusCheck{ID: "init.user_id", Title: "The user's id is set in the init call", Status: CheckFail, File: at.File, Line: at.Line,
+			Reason: "the init call passes a placeholder as the user's id, so every user is the same one",
+			Manual: "replace it with the signed-in user's id, or one the app makes once and saves: an id that is new on every launch counts as a new user each time"})
+	}
+	return checks, nil
 }
 
 // keyWords are how init.key speaks of what the init call passes.
@@ -210,7 +235,7 @@ func keyCheck(app *App, p project.Platform, sites []extract.CallSite) ([]StatusC
 	}
 
 	at, ids := sites[i], p != project.Android && !apiKeyInit(version)
-	empty, literal, older := false, false, false
+	empty, literal, older, standIn := false, false, false, false
 	err = eachCall(app.Root, p, []string{at.File}, func(_ string, c extract.CallExpr, src []byte) {
 		if c.Node == nil || int(c.Node.StartPosition().Row)+1 != at.Line || !strings.HasSuffix(at.Via, "."+c.Method()) {
 			return
@@ -224,6 +249,7 @@ func keyCheck(app *App, p project.Platform, sites []extract.CallSite) ([]StatusC
 		var args []extract.Arg
 		args, ids = keyArgs(p, version, passed, src)
 		empty, literal = literalArgs(p, args, src)
+		standIn = slices.ContainsFunc(args, func(a extract.Arg) bool { return placeholder(argSource(a, src)) })
 		if p == project.Android && ids && len(args) == 1 {
 			literal = false // one id says nothing of the other
 		}
@@ -247,6 +273,10 @@ func keyCheck(app *App, p project.Platform, sites []extract.CallSite) ([]StatusC
 		c.Status = CheckFail
 		c.Reason = "the init call passes " + w.empty + ": the app runs, and the SDK does nothing"
 		c.Manual = "pass the value from the AppStorys dashboard, read from the app's build or environment"
+	case standIn:
+		c.Status = CheckFail
+		c.Reason = "the init call passes a placeholder, not " + w.it + ": the app runs, and the SDK does nothing"
+		c.Manual = "pass the value from the AppStorys dashboard, read from the app's build or environment"
 	case literal || app.Config.Init.KeyConfirmed:
 	default:
 		c.Status = CheckUnknown
@@ -262,9 +292,19 @@ const confirmKey = "set `init.key_confirmed: true` in .appstorys-cli.yaml"
 // there, or "" when there is nothing to say: the developer confirmed the key, or
 // the call reads it in a way of the app's own.
 func iosKeyReminder(app *App, sites []extract.CallSite) (string, error) {
-	source, _, at, err := iosKeyRead(app, sites)
-	if err != nil || source != iosPlist && source != iosMaybePlist {
+	source, _, user, at, err := iosKeyRead(app, sites)
+	if err != nil {
 		return "", err
+	}
+	var left []string
+	if source == iosPlaceholder {
+		left = append(left, fmt.Sprintf(iosKeyStep, at.File))
+	}
+	if user {
+		left = append(left, fmt.Sprintf(iosUserIDStep, at.File))
+	}
+	if source != iosPlist && source != iosMaybePlist {
+		return strings.Join(left, "; "), nil
 	}
 	if source == iosPlist {
 		if missing := iosEntryMissing(app.Root, at.File); len(missing) > 0 {

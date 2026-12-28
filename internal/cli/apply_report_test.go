@@ -47,14 +47,11 @@ struct HomeView: View {
 	out := runRootCmd(t, root, "init", "--apply")
 	for _, want := range []string{
 		"Integration report — init --apply",
-		"Installed    AppStorys_iOS 5.0.6 Swift package, linked into the app target",
-		"Configured   API key build settings; the key itself goes in AppStorys.xcconfig",
-		"new   AppStorys-Info.plist",
+		"Installed    AppStorys_iOS 5.0.7 Swift package, linked into the app target",
 		"Init call    added at the app's entry point",
-		"new   AppStorys.xcconfig",
 		"Sample.xcodeproj/project.pbxproj",
 		"Sample/SampleApp.swift",
-		"paste your AppStorys API key into AppStorys.xcconfig",
+		"replace YOUR_API_KEY in Sample/SampleApp.swift",
 		"Build        not run — add --build",
 	} {
 		if !strings.Contains(out, want) {
