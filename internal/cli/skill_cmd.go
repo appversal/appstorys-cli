@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/appversal/appstorys-cli/internal/api"
 	"github.com/appversal/appstorys-cli/internal/catalog"
 	"github.com/appversal/appstorys-cli/internal/extract"
 	"github.com/appversal/appstorys-cli/internal/rules"
@@ -157,6 +158,11 @@ func skillOptions() (skill.Options, error) {
 				Description: "Places the integration may have missed, each a question to settle by reading the code. React Native only: other platforms are named in `NotChecked`. Exit code 0 with or without leads. `--kind <kind>` lists one kind and `--all` adds the dismissed leads; neither changes the counts.",
 				Payload:     SweepReport{},
 			},
+			{
+				Command:     "token list --format json",
+				Description: "The account's SDK API keys, newest first. `token create` mints one and prints its `apstr_live_…` token once (never in JSON); `token revoke <id|key-id>` revokes one. The same keys the dashboard's API keys page shows.",
+				Payload:     []api.APIKey{},
+			},
 		},
 		FieldNotes: map[string]string{
 			"CallSite.Kind":            "`init`, `screen`, `event`, `overlay-host`, `placement`, `tag`, `widget-key` (Flutter's `ValueKey<String>`, only with `--kind widget-key`), or `misuse` (a call of a method the platform's SDK doesn't have)",
@@ -228,8 +234,10 @@ func skillOptions() (skill.Options, error) {
 			"SweepReport.Dismissed":  "How many leads are dismissed, a group counting as one. `sweep dismiss` saves the decision in `.appstorys-cli.yaml` and says to commit it; that is for the developer to do",
 			"SweepReport.NotLoaded":  "Files with components like screens that were left out, because nothing the app loads imports them",
 			"SweepReport.NotChecked": "The app's platforms that the sweep doesn't cover: nothing was looked at there",
-			"SweepReport.Leads":      "The open leads, by kind, then file and line; with `--all` the dismissed ones too",
-			"SweepReport.Unmatched":  "Saved dismissals that no lead has any more, because the code was settled, moved or removed. `config check` fails on them; `appstorys-cli sweep restore <id>` removes one",
+
+			"APIKey.Token":          "Only present in the answer to `token create`: the secret is shown once and the backend keeps only its hash, so a `token list` row never carries it",
+			"SweepReport.Leads":     "The open leads, by kind, then file and line; with `--all` the dismissed ones too",
+			"SweepReport.Unmatched": "Saved dismissals that no lead has any more, because the code was settled, moved or removed. `config check` fails on them; `appstorys-cli sweep restore <id>` removes one",
 
 			"Lead.ID":        "What `sweep dismiss` and `sweep restore` take. It depends on the kind, file and symbol, not the line: moving the file or renaming the symbol gives a new ID. An `event-direct` lead's file is the first that has such a call, so an edit elsewhere can change its ID: take it from a fresh sweep",
 			"Lead.Kind":      "`screen-elsewhere` (like a screen, not in the CLI's list, and shown by something that isn't a listed screen), `screen-unregistered` (the same, but never shown as an element), `registration-unread` (a navigator or route table the CLI couldn't read), `tracker` (the app's own component that passes a prop on as the screen name), `event-helper` (a function that sends events, but not to AppStorys, or not all of them), `event-direct` (calls straight to another analytics library; one lead per library) or `helper-unread` (an AppStorys event helper whose callers can't be tied to it)",

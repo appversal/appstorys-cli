@@ -15,7 +15,7 @@ Read the reference for the project's platform before changing anything: `referen
 
 ## Hard rules
 
-- Never run `appstorys-cli link` or `appstorys-cli unlink`; they log the developer in and out.
+- Never run `appstorys-cli link`, `unlink`, `token create` or `token revoke`; they log the developer in and out, or mint and revoke API keys. `token list` is read-only and safe to run.
 - Never run `events register`, and never try to simulate a terminal, pipe input or otherwise get around a refusal. Registration is the developer's action alone.
 - Never read `.env*`, `local.properties`, keystores, signing configs, `google-services.json`, `GoogleService-Info.plist` or `Info.plist` values. Never write a real API token into source, and never ask the developer to paste one into the chat. Generated init calls reference a build-time value; the developer supplies it.
 - Never edit an `Info.plist` the developer has. On iOS, `init` writes the SDK package into `project.pbxproj` and the init call with the placeholders `YOUR_API_KEY` and `YOUR_USER_ID`; whatever it cannot wire — a bare `Package.swift` manifest, a project file it cannot read, a project with no application target, a local package it cannot identify or that is missing, an application target it did not link — is printed as a step to relay. The developer replaces `YOUR_API_KEY` (or, in an app version 1.0.1 or earlier set up, pastes the key into `AppStorys.xcconfig`); you never do.
@@ -109,7 +109,7 @@ Code checks can't prove the app really sends the right screen names. `verify` do
 
 ### 7. Report progress to the dashboard
 
-If `.appstorys-cli.yaml` has a `link:` section, run `appstorys-cli status --push --actor agent` after each round of fixes, so the developer's dashboard shows the current checklist. It sends check results with file paths and the branch name hashed, never source code. A push warning doesn't change the result of the checks. If the repo isn't linked, tell the developer they can run `appstorys-cli link` themselves to see progress on the dashboard. Never run `link` or `unlink` yourself: logging in is the developer's action. `appstorys-cli status --push --dry-run` shows exactly what would be sent, without sending it.
+If `.appstorys-cli.yaml` has a `link:` section, run `appstorys-cli status --push --actor agent` after each round of fixes, so the developer's dashboard shows the current checklist. It sends check results with file paths and the branch name hashed, never source code. A push warning doesn't change the result of the checks. If the repo isn't linked, tell the developer they can run `appstorys-cli link` themselves to see progress on the dashboard. Never run `link`, `unlink`, `token create` or `token revoke` yourself: logging in and minting keys are the developer's actions. `appstorys-cli status --push --dry-run` shows exactly what would be sent, without sending it.
 
 ### 8. Hand off registration
 

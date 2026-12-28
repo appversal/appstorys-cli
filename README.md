@@ -2,7 +2,7 @@
 
 A command-line tool that finds, checks and fixes AppStorys SDK instrumentation in a mobile app. It reads your source, tells you what's missing or wrong, and can write the fix as a reviewable diff. It also ships an agent skill so an AI coding agent can do the same work by driving the CLI.
 
-It runs on your machine. It makes no network calls unless you run `appstorys-cli link`, and after that only when you ask with `status --push`. On iOS, `--build`, `--run` and `setup --apply` run `xcodebuild`, which may download your project's Swift packages, and `--run` starts your app on a simulator, where the SDK logs in to AppStorys as it always does; the CLI itself sends nothing.
+It runs on your machine. It makes no network calls unless you run `appstorys-cli link`, and after that only when you ask with `status --push`, `verify` or `token`. On iOS, `--build`, `--run` and `setup --apply` run `xcodebuild`, which may download your project's Swift packages, and `--run` starts your app on a simulator, where the SDK logs in to AppStorys as it always does; the CLI itself sends nothing.
 
 ## Why
 
@@ -143,11 +143,13 @@ appstorys-cli status --root ./my-app
 | `sweep dismiss` / `sweep restore` | Leaves leads out, saying why (`sweep dismiss <id>... --reason "..."`) / brings them back. The decision is saved in `.appstorys-cli.yaml`; commit it |
 | `link` | Log in with a one-time code approved in the dashboard, and link the repo to your app. Writes a `link:` section to `.appstorys-cli.yaml` |
 | `unlink` | Log this machine out (the repo's `link:` section stays) |
+| `token create` | Mint an SDK API key for the linked app and print it once, alone on stdout (`--name`, `--scopes`, `--expires-at`). The CLI never stores the value |
+| `token list` / `token revoke` | The account's SDK API keys — the same rows the dashboard's API keys page shows; `--format table\|json` on `list` / revoke one by its id or key id |
 | `skill export` | Writes the agent skill (see below) |
 | `config init` / `config check` | Writes a commented `.appstorys-cli.yaml` template / shows what each entry matches in the code |
 | `version` | The CLI version and the SDK version supported for each platform |
 
-Every command takes `--root <dir>` (default: the current directory) and `--config <file>`. `--format json` is available on `status`, `scan`, `lint`, `validate`, `doctor`, `integrate`, `events list` and `sweep`.
+Every command takes `--root <dir>` (default: the current directory) and `--config <file>`. `--format json` is available on `status`, `scan`, `lint`, `validate`, `doctor`, `integrate`, `events list`, `sweep`, `verify` and `token list`.
 
 ## How it edits your code
 
@@ -157,7 +159,7 @@ Every command takes `--root <dir>` (default: the current directory) and `--confi
 - **Screen names and widget positions are never renamed.** They are campaign-targeting keys that must match the dashboard exactly. New names are derived from route or class names (in SwiftUI, first from the screen's own literal title or tab label) and shown for confirmation; `integrate` points out names that are nearly the same.
 - **When unsure, it skips.** A screen whose structure it can't safely edit is left to `doctor` to report, not guessed at.
 - **What it reads.** Source files and build files (`AndroidManifest.xml`, `build.gradle(.kts)`, `settings.gradle(.kts)`, Gradle version catalogs (`*.versions.toml`), `pubspec.yaml`, `pubspec.lock`, `package.json`, `package-lock.json`, and, for iOS, `project.pbxproj`, an XcodeGen `project.yml` and the project workspace's `Package.resolved` — for target membership and for the packages the project references). Of an iOS app's own `Info.plist` it reads only whether the `AppStorysAPIToken` entry is there. Never `.env*`, keystores, `local.properties` or `Info.plist` values. Init arguments are never extracted, and of event properties only names and inferred types are listed. `sweep`, and `scan`, `doctor` and `status` for a name that isn't a plain string, show short pieces of source on this machine, with strings and long numbers in them replaced by `***`, except the event or screen name itself, property names and import paths. `status --push` sends none of those pieces.
-- **Tokens.** The generated init call references a build-time value (`BuildConfig.APPSTORYS_API_TOKEN` on Android, `String.fromEnvironment('APPSTORYS_API_TOKEN')` on Flutter (SDK 5.0.4+; older Flutter SDKs take `APPSTORYS_APP_ID` and `APPSTORYS_ACCOUNT_ID` instead), `Config.X`, `process.env.EXPO_PUBLIC_X` or `process.env.X` on React Native, depending on whether the app uses react-native-config or Expo, with the same two shapes by SDK version). On iOS it passes the placeholder `"YOUR_API_KEY"`, as the SDK's documentation does, for you to replace; set `init.token_expr` first to have it read the key from somewhere else, such as a file you don't commit. The CLI never reads or writes a token's value.
+- **Tokens.** The generated init call references a build-time value (`BuildConfig.APPSTORYS_API_TOKEN` on Android, `String.fromEnvironment('APPSTORYS_API_TOKEN')` on Flutter (SDK 5.0.4+; older Flutter SDKs take `APPSTORYS_APP_ID` and `APPSTORYS_ACCOUNT_ID` instead), `Config.X`, `process.env.EXPO_PUBLIC_X` or `process.env.X` on React Native, depending on whether the app uses react-native-config or Expo, with the same two shapes by SDK version). On iOS it passes the placeholder `"YOUR_API_KEY"`, as the SDK's documentation does, for you to replace; set `init.token_expr` first to have it read the key from somewhere else, such as a file you don't commit. The CLI never reads or writes a token's value in your project; `token create` mints a new key and prints it to you once, and stores nothing.
 
 ## Dashboard progress
 
@@ -166,10 +168,12 @@ appstorys-cli link                        # once per machine; approve the code i
 appstorys-cli status --push               # check, then upload the checklist
 appstorys-cli status --push --dry-run     # print exactly what would be sent, send nothing
 appstorys-cli verify --user <id>          # prove it on a device with the SDK's Capture screen button
+appstorys-cli token create --name laptop  # mint an SDK API key; printed once
 ```
 
 - **Login.** `link` uses a device code: it prints a URL and a code, and you approve it in the dashboard. The login is stored in the OS keychain (or, where there is none, a file only your user can read). `unlink` removes it.
 - **What `link` writes.** A `link:` section in `.appstorys-cli.yaml` with your app's ID and name, and a random `path_key`. Commit it. `status --push` refuses to upload when you're logged in to a different account than the repo is linked to.
+- **SDK API keys.** `token create --name <label>` mints a key for the linked app and prints the `apstr_live_…` token once, alone on stdout; the backend keeps only its hash and the CLI stores nothing, so copy it into the app's build config. `token list` shows the account's keys and `token revoke <id|key-id>` revokes one — the SDK stops authenticating with it once the backend's key cache refreshes. The same keys are on the dashboard's API keys page.
 - **What is sent.** Check IDs, statuses, titles and reasons, screen, event and position names (they're the dashboard's targeting keys), the commit hash, whether the tree is dirty, whether it's the default branch, the CLI version, and who ran it (`--actor human|agent`). File paths and the branch name are HMAC-hashed with `path_key`, which is never sent, so the backend can't reverse them. No source code, no absolute paths, no tokens.
 - **Failures.** A network or backend error prints a warning and leaves the exit code to the checks. Not being linked, or an expired login, is an error (exit 2).
 - **`verify`.** Static checks can't prove what the running app sends. `verify` turns on screen capture for a test user (`--user`, the id your debug build signs in as; added as a test user if needed), so the app shows the SDK's "Capture screen" button after the next screen change. As you capture each screen, it's ticked off against the screen names in the code. A screen captured under a name no screen call uses fails: campaigns targeting the code's name would silently miss it. It waits up to `--wait` (10 minutes; Ctrl-C to finish early) and turns screen capture back off when it exits. With `--format json` it takes one snapshot and leaves capture on, for agents that check in several calls; `--keep-capture=false` ends it. `--push` uploads the code and device checks together.
