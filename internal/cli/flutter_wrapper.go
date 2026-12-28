@@ -34,6 +34,10 @@ const (
 var shippedFlutterWrappers = map[string]string{
 	"9436638f919d811c7e27b17467feb3b5f89c5eb7c49bbcf5baa9ccdf7a15aae9": "0.3.6 to 1.0.0",
 	"0efce3069f84c2f44aa1d8c6be772e361eed48768e2fa1bdfb891e5f3704accc": "1.0.1",
+	// Never released: the fix passed around for 1.0.1, which apps have pasted in.
+	// It misses kept-alive TabBarView pages, dialogs with a screen of their own
+	// and a cancelled back swipe.
+	"2cb2d95dca1277b522f52ef85d41e0cf898dc9e81b251069f7adf8b3a0de8317": "1.0.1, patched by hand",
 }
 
 // wrapperHash identifies a wrapper file whatever its layout: `dart format` and
@@ -98,7 +102,7 @@ func flutterWrapperRefresh(state wrapperState) []suggest.Suggestion {
 		s.Reason = "Recreate AppStorysScreen, which the app's screens use and which is missing"
 	case wrapperOutdated:
 		s.Replaces = true
-		s.Reason = "Update AppStorysScreen: the one an earlier version wrote leaves a screen's campaigns on the screens visited after it"
+		s.Reason = "Update AppStorysScreen: the one there can leave a screen's campaigns on the screens visited after it"
 	default:
 		return nil
 	}

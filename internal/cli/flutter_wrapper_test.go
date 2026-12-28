@@ -79,6 +79,7 @@ func TestIntegrateFlutterRefreshesShippedWrapper(t *testing.T) {
 	for name, old := range map[string]string{
 		"1.0.0":              shippedWrapper(t, "v1.0.0"),
 		"1.0.1":              shippedWrapper(t, "v1.0.1"),
+		"patched by hand":    shippedWrapper(t, "tickermode-patch"),
 		"1.0.0, dart format": reformatted,
 		"1.0.0, CRLF":        strings.ReplaceAll(shippedWrapper(t, "v1.0.0"), "\n", "\r\n"),
 	} {
