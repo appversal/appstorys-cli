@@ -27,8 +27,10 @@ const (
 // StatusCheck is one item of the integration checklist. ID is stable
 // across runs and CLI versions, so a check can be tracked over time:
 // "sdk.dependency", "init.present", "init.single", "init.location",
-// "sdk.requirements" and "screens.unread" (React Native), "sdk.import", "sdk.other",
-// "init.arguments", "init.key", "events.unread" (not Flutter),
+// "sdk.requirements" and "screens.unread" (React Native), "screen.wrapper" and
+// "screen.observer" (Flutter), "sdk.import", "sdk.other",
+// "init.arguments", "init.key", "init.user_id" (iOS, a placeholder),
+// "events.unread" (not Flutter),
 // "screen.tracked:<screen>", "screen.overlay:<screen>", "lint" and
 // "lint.<rule>[:<name>]".
 type StatusCheck struct {
@@ -176,7 +178,13 @@ func statusPlatform(app *App, info project.ProjectInfo) ([]StatusCheck, []extrac
 	}
 	checks = append(checks, key...)
 	checks = append(checks, screenChecks(info.Platform, doctor, suggestions, cmd, skippedNote(app, info))...)
-	if info.Platform != project.Flutter {
+	if info.Platform == project.Flutter {
+		wrapper, err := flutterWrapperChecks(app, sites, cmd)
+		if err != nil {
+			return nil, nil, err
+		}
+		checks = append(checks, wrapper...)
+	} else {
 		checks = append(checks, eventsUnreadCheck(sites))
 	}
 	checks = append(checks, lintChecks(rules.Run(sites, sm, app.Config.Rules))...)

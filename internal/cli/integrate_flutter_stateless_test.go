@@ -60,11 +60,9 @@ func TestIntegrateFlutterWrapsStatelessScreens(t *testing.T) {
 	}
 	for _, want := range []string{
 		"class AppStorysScreen extends StatefulWidget",
-		"with RouteAware {",
-		"AppStorys.trackScreen(widget.name, context);",
-		"AppStorys.routeObserver.subscribe(this, ModalRoute.of(context)!);",
-		"void didPopNext()",
-		"AppStorys.routeObserver.unsubscribe(this);",
+		"AppStorys.trackScreen(next.widget.name, next.context);",
+		// Hidden tabs and covered pages are not on screen.
+		"TickerMode.of(context) && Visibility.of(context)",
 		"...AppStorys.overlayElements()",
 		"AppStorys.captureScreen(widget.name, context)",
 		// Tracking during a build marks widgets dirty mid-frame: the SDK
@@ -148,17 +146,6 @@ func TestIntegrateFlutterKeepsExistingWrapper(t *testing.T) {
 		if s.File == "lib/appstorys_screen.dart" {
 			t.Errorf("suggestion rewrites the existing wrapper: %+v", s)
 		}
-	}
-}
-
-// integrate prints the one manual step the generated wrapper needs to re-track
-// on a pop-back: registering the SDK's route observer.
-func TestIntegrateFlutterPrintsObserverStep(t *testing.T) {
-	dst := t.TempDir()
-	copyDir(t, statelessFixture, dst)
-	out := runRootCmd(t, dst, "integrate", "--diff")
-	if !strings.Contains(out, "AppStorys.routeObserver") || !strings.Contains(out, "navigatorObservers") {
-		t.Errorf("integrate does not print the route-observer step:\n%s", out)
 	}
 }
 

@@ -124,16 +124,6 @@ func newIntegrateCmd() *cobra.Command {
 	return cmd
 }
 
-// flutterObserverStep is what the generated AppStorysScreen needs to re-track a
-// screen when a route pushed above it pops back: the SDK's route observer must
-// be registered on the navigator(s) that own the screens' routes, which the CLI
-// cannot find in every app, so it is left to the developer.
-const flutterObserverStep = "register `AppStorys.routeObserver` in your navigator's observers (e.g. `MaterialApp(navigatorObservers: [AppStorys.routeObserver])`, or your router's `observers: [...]`), so the SDK re-checks the screen when a pushed route pops back to it"
-
-// isFlutterWrapper reports whether s is the AppStorysScreen file integrate
-// writes, which is what needs the route observer registered.
-func isFlutterWrapper(s suggest.Suggestion) bool { return s.Anchor == flutterWrapperAnchor }
-
 // planIntegrate plans integrate for every platform the project has, and what is
 // left to the developer; overlay asks for the overlay host's step. It's shared by
 // `integrate` and `setup`.
@@ -150,8 +140,18 @@ func planIntegrate(app *App, supported []project.ProjectInfo, overlay bool) ([]s
 			return nil, nil, err
 		}
 		suggestions = append(suggestions, s...)
-		if info.Platform == project.Flutter && slices.ContainsFunc(s, isFlutterWrapper) {
-			steps = append(steps, "Flutter: "+flutterObserverStep+".")
+		if info.Platform == project.Flutter {
+			inv, err := flutterInventoryFor(app)
+			if err != nil {
+				return nil, nil, err
+			}
+			state, err := flutterWrapperState(app.Root, inv, sites)
+			if err != nil {
+				return nil, nil, err
+			}
+			if state == wrapperEdited {
+				steps = append(steps, "Flutter: "+editedWrapperReason+": "+editedWrapperHowTo+".")
+			}
 		}
 		if info.Platform == project.IOS && overlay {
 			step, err := iosOverlayStep(app, sites)

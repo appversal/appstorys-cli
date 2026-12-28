@@ -20,12 +20,12 @@ func TestInitUserID(t *testing.T) {
 		t.Run("ios, "+name, func(t *testing.T) {
 			files := map[string]string{"Package.swift": ios["new init"], "Sources/A/App.swift": src}
 			out, err := cliRun(t, writeFiles(t, files), "init")
-			if err != nil || !strings.Contains(out, `userID: ""`) || !strings.Contains(out, "init.user_id_expr") {
+			if err != nil || !strings.Contains(out, `userID: "YOUR_USER_ID"`) || !strings.Contains(out, "init.user_id_expr") {
 				t.Errorf("init doesn't ask for the user id (%v):\n%s", err, out)
 			}
 			files[".appstorys-cli.yaml"] = "init:\n  user_id_expr: Session.current.id\n"
 			out, err = cliRun(t, writeFiles(t, files), "init")
-			if err != nil || !strings.Contains(out, "userID: Session.current.id)") || strings.Contains(out, "init.user_id_expr") {
+			if err != nil || !strings.Contains(out, "userID: Session.current.id\n") || strings.Contains(out, "init.user_id_expr") {
 				t.Errorf("init doesn't pass init.user_id_expr (%v):\n%s", err, out)
 			}
 		})

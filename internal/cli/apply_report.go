@@ -45,9 +45,8 @@ func (r applyReport) write(w io.Writer) {
 	r.writeSteps(w)
 
 	where := "linked into the app target"
-	var installed, configured, initCall bool
+	var installed, initCall bool
 	overlay := ""
-	var configFile string
 	type screen struct {
 		name, file, similar string
 		more                int
@@ -55,23 +54,13 @@ func (r applyReport) write(w io.Writer) {
 	var screens []*screen
 	byID := map[string]*screen{}
 	files := map[string]int{}
-	newFiles := map[string]bool{}
 	for _, s := range r.Changes {
 		files[s.File] += strings.Count(s.Snippet, "\n")
-		switch s.Anchor {
-		case "xcconfig-file":
-			newFiles[s.File] = true
-			configFile = s.File
-		case "plist-file":
-			newFiles[s.File] = true
-		}
 		switch {
 		case s.Anchor == xcodeGenAnchor:
 			installed, where = true, "added to "+project.XcodeGenSpec
 		case s.Anchor == "package-reference" || s.Anchor == "package-build-file" || s.Anchor == "frameworks-files":
 			installed = true
-		case strings.HasPrefix(s.Anchor, "xcconfig") || strings.HasPrefix(s.Anchor, "plist") || strings.HasPrefix(s.Anchor, "infoplist"):
-			configured = true
 		}
 		if strings.Contains(s.Snippet, "AppStorys.initialize(") {
 			initCall = true
@@ -103,13 +92,6 @@ func (r applyReport) write(w io.Writer) {
 		}
 		fmt.Fprintf(w, "  Installed    AppStorys_iOS%s Swift package, %s\n", v, where)
 	}
-	if configured {
-		if configFile != "" {
-			fmt.Fprintf(w, "  Configured   API key build settings; the key itself goes in %s\n", configFile)
-		} else {
-			fmt.Fprintln(w, "  Configured   API key build settings")
-		}
-	}
 	if initCall {
 		fmt.Fprintln(w, "  Init call    added at the app's entry point")
 	}
@@ -135,10 +117,7 @@ func (r applyReport) write(w io.Writer) {
 	fmt.Fprintf(w, "  Files        %d changed (review with `git diff`):\n", len(names))
 	for _, f := range names {
 		tag := fmt.Sprintf("+%d", files[f])
-		switch {
-		case newFiles[f]:
-			tag = "new"
-		case files[f] == 0:
+		if files[f] == 0 {
 			tag = "edit" // within a line
 		}
 		fmt.Fprintf(w, "                 %-5s %s\n", tag, f)

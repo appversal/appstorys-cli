@@ -80,7 +80,7 @@ func TestUIKitOverlayHost(t *testing.T) {
 func TestInitInAnAppDelegateCompiles(t *testing.T) {
 	for name, tc := range map[string]struct{ app, want, not string }{
 		"UIKit":   {"import UIKit\n\n@main\nclass AppDelegate: UIResponder, UIApplicationDelegate {\n    var window: UIWindow?\n}\n", "{\n    override init() {\n        super.init()\n        AppStorys.initialize(", "\n    init()"},
-		"SwiftUI": {swiftUIApp, "{\n    init() {\n        AppStorys.initialize(", "super.init"},
+		"SwiftUI": {swiftUIApp, ".task {\n                    AppStorys.initialize(\n", "super.init"},
 	} {
 		root := writeFiles(t, map[string]string{"Package.swift": "// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: \"T\")\n", "Sources/T/A.swift": tc.app})
 		gitInitCommit(t, root)

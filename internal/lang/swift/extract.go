@@ -1,6 +1,7 @@
 package swift
 
 import (
+	"slices"
 	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -114,7 +115,8 @@ func resolveArgs(n *sitter.Node, src []byte) []extract.Arg {
 		if va.Kind() != "value_argument" {
 			continue
 		}
-		named := namedChildren(va)
+		// A comment can stand between the label and the value.
+		named := slices.DeleteFunc(namedChildren(va), comment)
 		switch len(named) {
 		case 1:
 			// Positional: the value alone. Swift's unlabelled first

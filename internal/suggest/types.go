@@ -17,5 +17,6 @@ type Suggestion struct {
 	Snippet    string
 	Confidence float64 // 0..1
 	Reason     string
+	Replaces   bool     `json:",omitempty"` // Snippet is the whole new content of a file that exists
 	Requires   []string // e.g. "add import", "register in manifest"
 }

@@ -51,16 +51,9 @@ func TestInitSetsUpTheAppAndNotItsClip(t *testing.T) {
 			if linked := project.PBXTargetsLinkingProduct(src, appStorysProductName); len(linked) != 1 || linked[0] != sampleTarget {
 				t.Errorf("the package is linked into %v, want the app %s", linked, sampleTarget)
 			}
-			for target, want := range map[string]bool{sampleTarget: true, clipTarget: false} {
-				for _, cfg := range project.PBXTargetBuildConfigs(src, target) {
-					if _, based := project.PBXObjectAttr(src, cfg, "baseConfigurationReference"); based != want {
-						t.Errorf("target %s takes the key's xcconfig: %v, want %v", target, based, want)
-					}
-				}
-			}
 			r, _ := runStatusJSON(t, root)
 			wantStatus(t, r, "sdk.dependency", CheckPass)
-			wantStatus(t, r, "init.key", CheckUnknown)
+			wantStatus(t, r, "init.key", CheckFail) // the placeholder
 		})
 	}
 }
