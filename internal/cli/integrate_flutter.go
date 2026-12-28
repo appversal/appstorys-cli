@@ -132,7 +132,12 @@ func planIntegrateFlutter(app *App, sites []extract.CallSite) ([]suggest.Suggest
 		}
 	}
 
-	if len(wrapped) > 0 {
+	// A hand-wrapped app (every route already returns AppStorysScreen) plans
+	// no wrap items, yet its wrapper file may still be missing — the docs'
+	// refresh is to delete lib/appstorys_screen.dart and re-run integrate.
+	// Its screens use the wrapper from their own files, so that alone is
+	// reason to offer the file back.
+	if len(wrapped) > 0 || flutterUsesWrapper(sites) {
 		w, err := flutterWrapSuggestions(app, wrapped)
 		if err != nil {
 			return nil, err
@@ -241,6 +246,19 @@ func flutterOverlaySuggestion(root, file string) (*suggest.Suggestion, error) {
 func fileCallsSDK(suggestions []suggest.Suggestion, file string) bool {
 	for _, s := range suggestions {
 		if s.File == file && strings.Contains(s.Snippet, "AppStorys.") && s.Anchor != flutterWrapperAnchor {
+			return true
+		}
+	}
+	return false
+}
+
+// flutterUsesWrapper reports whether the app's code uses AppStorysScreen from
+// a file other than the wrapper itself: a screen wrapped by hand (or by a
+// previous integrate). It is how integrate still offers to create a deleted
+// lib/appstorys_screen.dart when every screen is already wrapped.
+func flutterUsesWrapper(sites []extract.CallSite) bool {
+	for _, s := range sites {
+		if s.Via == dart.ScreenWrapper && s.File != flutterWrapperFile {
 			return true
 		}
 	}
