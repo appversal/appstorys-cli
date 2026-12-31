@@ -57,13 +57,18 @@ func TestFlutterVersionAdvice(t *testing.T) {
 	}
 	for _, d := range []sdkDependency{{}, {Found: true, Version: "5.0.9"}} {
 		c := check(d)
-		if !strings.Contains(c.Manual, "`appstorys_sdk_3_0: 5.0.2`") || strings.Contains(c.Manual, "^") {
+		if !strings.Contains(c.Manual, "`appstorys_sdk_3_0: 5.0.5`") || strings.Contains(c.Manual, "^") {
 			t.Errorf("%+v: Manual = %q, want the exact version", d, c.Manual)
 		}
 	}
-	// 5.0.3 has the calls of 5.0.2; 5.0.4 changed initialize.
-	if c := check(sdkDependency{Found: true, Version: "5.0.3"}); c.Status != CheckPass {
-		t.Errorf("5.0.3: %+v", c)
+	if c := check(sdkDependency{Found: true, Version: "5.0.5"}); c.Status != CheckPass || c.Reason != "" {
+		t.Errorf("5.0.5: %+v, want a plain pass", c)
+	}
+	// The older ones still work, but status says there is a newer one.
+	for _, v := range []string{"5.0.2", "5.0.3"} {
+		if c := check(sdkDependency{Found: true, Version: v}); c.Status != CheckPass || !strings.Contains(c.Reason, "update available") || !strings.Contains(c.Reason, "5.0.5") {
+			t.Errorf("%s: %+v, want a pass that names 5.0.5", v, c)
+		}
 	}
 	if c := check(sdkDependency{Found: true, Version: "5.0.4-dev.3"}); c.Status != CheckWarn || !strings.Contains(c.Reason, "5.0.3") {
 		t.Errorf("5.0.4-dev.3: %+v, want a warning that names what is known", c)

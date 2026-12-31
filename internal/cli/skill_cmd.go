@@ -183,6 +183,7 @@ func skillOptions() (skill.Options, error) {
 			"CallSite.PropsMisplaced":  "True when the properties are passed where the SDK takes the campaign ID",
 
 			"StatusReport.CLIVersion": "The CLI version that produced the report",
+			"StatusReport.Update":     "Only present when a newer version of the CLI is out: which one, and the command that installs it",
 			"StatusReport.Platforms":  "Platforms checked",
 			"StatusReport.Complete":   "True only when no check is `fail`, `unknown` or `skip`, and `sdk.dependency` isn't at a version known to be older than this CLI supports (not checked on Android). It covers what the CLI found, so screens it missed don't count",
 			"StatusReport.Summary":    "Check counts by status",

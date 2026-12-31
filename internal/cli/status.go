@@ -61,6 +61,7 @@ type StatusSummary struct {
 // StatusReport is the whole checklist `status` writes.
 type StatusReport struct {
 	CLIVersion string
+	Update     string `json:",omitempty"`
 	Platforms  []string
 	Complete   bool
 	Summary    StatusSummary
@@ -276,6 +277,12 @@ func dependencyCheck(p project.Platform, dep sdkDependency, supported string, al
 		c.Manual = fmt.Sprintf("confirm the app uses an SDK version this CLI knows (%s)", known)
 	case normalizeVersion(dep.Version) == normalizeVersion(supported) || slices.Contains(also, normalizeVersion(dep.Version)):
 		c.Status = CheckPass
+		if dep.olderThan(supported) {
+			c.Reason = fmt.Sprintf("the app depends on %s, which works; update available: %s", normalizeVersion(dep.Version), supported)
+			if p == project.Flutter && !apiKeyInit(dep.Version) {
+				c.Reason += " (its init call takes one API key, not the app and account ids)"
+			}
+		}
 	default:
 		c.Status = CheckWarn
 		c.Reason = fmt.Sprintf("the app depends on %s but this CLI only knows %s, so its other checks may be wrong", dep.Version, known)
