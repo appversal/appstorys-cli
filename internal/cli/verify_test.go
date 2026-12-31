@@ -75,10 +75,10 @@ func TestVerifyComparesCapturesWithCode(t *testing.T) {
 		t.Error("verify's report dropped the code checks")
 	}
 
-	if got := b.called("/api/v1/users/enable-screen-capture/"); len(got) != 1 || !strings.Contains(got[0], `"u1"`) {
+	if got := b.called("/api/v1/cli/enable-screen-capture/"); len(got) != 1 || !strings.Contains(got[0], `"u1"`) {
 		t.Errorf("enable calls = %v", got)
 	}
-	if got := b.called("/api/v1/users/disable-screen-capture/"); len(got) != 1 {
+	if got := b.called("/api/v1/cli/disable-screen-capture/"); len(got) != 1 {
 		t.Errorf("screen capture wasn't turned off again: %v\n%s", got, stderr)
 	}
 	if !strings.Contains(stderr, "✓ Settings Screen captured") || !strings.Contains(stderr, "✗ Checkout captured") {
@@ -101,7 +101,7 @@ func TestVerifySnapshotLeavesEnabledCaptureAlone(t *testing.T) {
 	if env.Data.Complete {
 		t.Error("Complete with uncaptured screens")
 	}
-	if len(b.called("/api/v1/users/enable-screen-capture/"))+len(b.called("/api/v1/users/disable-screen-capture/")) != 0 {
+	if len(b.called("/api/v1/cli/enable-screen-capture/"))+len(b.called("/api/v1/cli/disable-screen-capture/")) != 0 {
 		t.Error("verify changed screen capture for a user that already had it on")
 	}
 }
@@ -116,13 +116,13 @@ func TestVerifyTestUserSelection(t *testing.T) {
 	if !strings.Contains(err.Error(), "a, b") {
 		t.Errorf("error doesn't list the test users: %v", err)
 	}
-	if len(b.called("/api/v1/users/enable-screen-capture/")) != 0 {
+	if len(b.called("/api/v1/cli/enable-screen-capture/")) != 0 {
 		t.Error("guessed a test user")
 	}
 
 	_, stderr, err := run(t, "--root", dir, "verify", "--format", "json", "--user", "new-dev")
 	wantExit(t, err, ExitOK)
-	if got := b.called("/api/v1/users/add-test-users/"); len(got) != 1 || !strings.Contains(got[0], `"new-dev"`) {
+	if got := b.called("/api/v1/cli/add-test-users/"); len(got) != 1 || !strings.Contains(got[0], `"new-dev"`) {
 		t.Errorf("add calls = %v\n%s", got, stderr)
 	}
 }
@@ -138,7 +138,7 @@ func TestVerifyStopsOnCodeFailures(t *testing.T) {
 	if !strings.Contains(err.Error(), "sdk.dependency") {
 		t.Errorf("err = %v", err)
 	}
-	if len(b.called("/api/v1/users/enable-screen-capture/")) != 0 {
+	if len(b.called("/api/v1/cli/enable-screen-capture/")) != 0 {
 		t.Error("turned on capture although the code isn't ready")
 	}
 }
@@ -159,7 +159,7 @@ func TestVerifySnapshotsShareASession(t *testing.T) {
 
 	_, stderr, err := run(t, "--root", dir, "verify", "--format", "json")
 	wantExit(t, err, ExitOK)
-	if len(b.called("/api/v1/users/enable-screen-capture/")) != 1 || len(b.called("/api/v1/users/disable-screen-capture/")) != 0 {
+	if len(b.called("/api/v1/cli/enable-screen-capture/")) != 1 || len(b.called("/api/v1/cli/disable-screen-capture/")) != 0 {
 		t.Fatalf("first snapshot should turn capture on and leave it on:\n%s", stderr)
 	}
 
@@ -176,7 +176,7 @@ func TestVerifySnapshotsShareASession(t *testing.T) {
 	}
 
 	_, _, _ = run(t, "--root", dir, "verify", "--format", "json", "--keep-capture=false")
-	if len(b.called("/api/v1/users/disable-screen-capture/")) != 1 {
+	if len(b.called("/api/v1/cli/disable-screen-capture/")) != 1 {
 		t.Error("--keep-capture=false didn't turn capture off")
 	}
 	if _, err := os.Stat(verifySessionPath("app-123")); !os.IsNotExist(err) {
@@ -194,7 +194,7 @@ func TestVerifyReportsCaptureNotEnabled(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "didn't update test user u1") {
 		t.Fatalf("err = %v, want the 207 reported", err)
 	}
-	if len(b.called("/api/v1/users/disable-screen-capture/")) != 0 {
+	if len(b.called("/api/v1/cli/disable-screen-capture/")) != 0 {
 		t.Error("turned capture off after failing to turn it on")
 	}
 }
