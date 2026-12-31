@@ -40,6 +40,8 @@ func newStatusCmd() *cobra.Command {
 				return err
 			}
 
+			report.Update = app.updateNotice()
+
 			if dryRun {
 				// Show exactly what --push would send, and send nothing.
 				key, appID := app.Config.Link.PathKey, app.Config.Link.AppID

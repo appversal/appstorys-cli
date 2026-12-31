@@ -31,9 +31,9 @@ import (
 // then the pubspec.yaml constraint, then the version the CLI pins): see
 // flutterInitCall.
 //
-// Dependency wiring (appstorys_sdk_3_0 in pubspec.yaml, Android core library
-// desugaring for flutter_local_notifications) isn't generated: pubspec.yaml and
-// Gradle files are left as documented manual steps.
+// Dependency wiring (appstorys_sdk_3_0 in pubspec.yaml and, before 5.0.4, Android
+// core library desugaring for flutter_local_notifications) isn't generated:
+// pubspec.yaml and Gradle files are left as documented manual steps.
 func planInitFlutter(app *App, sites []extract.CallSite) ([]suggest.Suggestion, error) {
 	for _, s := range sites {
 		if s.Kind == "init" {
@@ -97,7 +97,7 @@ func planInitFlutter(app *App, sites []extract.CallSite) ([]suggest.Suggestion, 
 }
 
 const (
-	flutterDepsRequires    = "add `appstorys_sdk_3_0: %s` to pubspec.yaml (the exact version: a range can bring one this CLI doesn't know) and enable Android core library desugaring (not yet automated)"
+	flutterDepsRequires    = "add `appstorys_sdk_3_0: %s` to pubspec.yaml (the exact version: a range can bring one this CLI doesn't know)"
 	flutterDesugarRequires = "enable Android core library desugaring (not yet automated)"
 )
 
@@ -120,10 +120,6 @@ func flutterInitCall(app *App) (call string, requires []string, err error) {
 	if err != nil {
 		return "", nil, err
 	}
-	deps := fmt.Sprintf(flutterDepsRequires, sm.SDKVersion)
-	if depends {
-		deps = flutterDesugarRequires
-	}
 	ic := app.Config.Init
 	or := func(v, def string) string {
 		if v != "" {
@@ -132,7 +128,9 @@ func flutterInitCall(app *App) (call string, requires []string, err error) {
 		return def
 	}
 	if apiKeyInit(version) {
-		requires = []string{deps}
+		if !depends {
+			requires = append(requires, fmt.Sprintf(flutterDepsRequires, sm.SDKVersion))
+		}
 		if ic.TokenExpr == "" {
 			requires = append(requires, "build with --dart-define=APPSTORYS_API_TOKEN=<your key> (the CLI never chooses, reads or stores it)")
 		}
@@ -140,11 +138,12 @@ func flutterInitCall(app *App) (call string, requires []string, err error) {
 		if ic.UserIDExpr != "" {
 			args += ", " + ic.UserIDExpr
 		} else {
-			requires = append(requires, "pass the signed-in user's id as the second argument once you have it (or set init.user_id_expr)")
+			requires = append(requires, "pass the signed-in user's id as the second argument when it is known at launch (or set init.user_id_expr), and call AppStorys.setUserId(id) after a login; until then the SDK uses an anonymous id")
 		}
 		return fmt.Sprintf("AppStorys.initialize(%s);", args), requires, nil
 	}
-	requires = []string{deps}
+	// Only an app that already depends on an older SDK gets here.
+	requires = []string{flutterDesugarRequires}
 	if ic.AppIDExpr == "" || ic.AccountIDExpr == "" {
 		requires = append(requires, "build with --dart-define=APPSTORYS_APP_ID=<app id> and --dart-define=APPSTORYS_ACCOUNT_ID=<account id> from the AppStorys dashboard (or set init.app_id_expr and init.account_id_expr)")
 	}

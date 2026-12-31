@@ -37,6 +37,9 @@ func newVersionCmd() *cobra.Command {
 			for _, p := range platforms {
 				fmt.Fprintf(app.Out, "  %-13s %s\n", p, maps[p].SDKVersion)
 			}
+			if notice := app.updateNotice(); notice != "" {
+				fmt.Fprintln(app.Out, "\n"+notice)
+			}
 			return nil
 		},
 	}

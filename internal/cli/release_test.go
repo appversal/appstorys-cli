@@ -128,7 +128,9 @@ func TestAnUnsupportedSDKVersionIsNotComplete(t *testing.T) {
 		// A newer one, or a range that can bring a supported one, isn't known to be old.
 		{project.IOS, "5.0.7", true},
 		{project.IOS, "5.0.99", true},
-		{project.Flutter, "5.0.4", true},
+		{project.Flutter, "5.0.3", true},
+		{project.Flutter, "5.0.5", true},
+		{project.Flutter, "5.0.99", true},
 		{project.Flutter, "5.0.1", false},
 		{project.Flutter, ">=5.0.0 <6.0.0", true},
 		{project.ReactNative, "^5.0.0", true},

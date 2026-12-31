@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,6 +50,8 @@ func NewRootCmd() *cobra.Command {
 				NoColor:    noColor,
 				Quiet:      quiet,
 				Verbose:    verbose,
+
+				UpdateNotice: startUpdateCheck(quiet),
 			}
 			cmd.SetContext(withApp(cmd.Context(), app))
 			return nil
@@ -97,8 +100,29 @@ func followLink(root string) string {
 }
 
 // Execute runs the root command and returns the process exit code.
-func Execute() int {
-	err := NewRootCmd().Execute()
+func Execute() int { return executeArgs(os.Args[1:], os.Stdout, os.Stderr) }
+
+func executeArgs(args []string, stdout, stderr io.Writer) int {
+	root := NewRootCmd()
+	root.SetArgs(args)
+	root.SetOut(stdout)
+	root.SetErr(stderr)
+	cmd, err := root.ExecuteC()
+	code := exitCode(err, stderr)
+	// Last, so it isn't lost above the command's own output, and on stderr, so
+	// what a script reads doesn't change. version prints it itself.
+	if ctx := cmd.Context(); ctx != nil && cmd.Name() != "version" {
+		if app, ok := ctx.Value(appContextKey{}).(*App); ok {
+			if notice := app.updateNotice(); notice != "" {
+				fmt.Fprintln(stderr, "\n"+notice)
+			}
+		}
+	}
+	return code
+}
+
+// exitCode says what went wrong, if anything, and returns the exit code for it.
+func exitCode(err error, stderr io.Writer) int {
 	if err == nil {
 		return ExitOK
 	}
@@ -109,11 +133,11 @@ func Execute() int {
 		// Every other failure would otherwise be a bare exit code with no
 		// explanation, which is useless to a developer or an agent.
 		if cliErr.Code != ExitFindings {
-			fmt.Fprintf(os.Stderr, "error: %v\n", cliErr.Err)
+			fmt.Fprintf(stderr, "error: %v\n", cliErr.Err)
 		}
 		return cliErr.Code
 	}
-	fmt.Fprintf(os.Stderr, "error: %v\n", err)
+	fmt.Fprintf(stderr, "error: %v\n", err)
 	return ExitUsageOrConfig
 }
 

@@ -2,7 +2,7 @@
 
 A command-line tool that finds, checks and fixes AppStorys SDK instrumentation in a mobile app. It reads your source, tells you what's missing or wrong, and can write the fix as a reviewable diff. It also ships an agent skill so an AI coding agent can do the same work by driving the CLI.
 
-It runs on your machine. It makes no network calls unless you run `appstorys-cli link`, and after that only when you ask with `status --push`, `verify` or `token`. On iOS, `--build`, `--run` and `setup --apply` run `xcodebuild`, which may download your project's Swift packages, and `--run` starts your app on a simulator, where the SDK logs in to AppStorys as it always does; the CLI itself sends nothing.
+It runs on your machine. Once a day it asks GitHub whether a newer version of the CLI is out (see [Updates](#updates)). Otherwise it makes no network calls unless you run `appstorys-cli link`, and after that only when you ask with `status --push`, `verify` or `token`. On iOS, `--build`, `--run` and `setup --apply` run `xcodebuild`, which may download your project's Swift packages, and `--run` starts your app on a simulator, where the SDK logs in to AppStorys as it always does; the CLI itself sends nothing.
 
 ## Why
 
@@ -17,7 +17,7 @@ The AppStorys SDK never tells you when it's misplaced. A missing overlay host, a
 | React Native (TS/JS) | yes | React Navigation (JSX, static API, version 4 maps), Expo Router, react-native-navigation, an app's own `{ Name: { screen: X } }` map | where the app starts, on mount | wraps each return in `<AppStorys.Screen>` |
 | iOS (Swift, SwiftUI + UIKit) | yes | UIViewController subclasses, SwiftUI views found by shape or by what shows them | yes | UIViewController `viewDidAppear`, SwiftUI screens, the overlay host in SwiftUI and UIKit |
 
-Only the latest SDK version of each platform is supported, plus any other whose calls were checked to be the same. `appstorys-cli version` prints the first, and `status` names them all when the app uses another.
+Only the latest SDK version of each platform is supported, plus older ones whose calls were checked. `appstorys-cli version` prints the first, and `status` names them all when the app uses another.
 
 A project is detected from files at `--root`: `settings.gradle(.kts)` plus `build.gradle(.kts)` (Android), a `pubspec.yaml` mentioning Flutter, a `package.json` depending on `react-native`, or `Package.swift`, a `*.xcodeproj`, a Tuist manifest or an XcodeGen `project.yml` (iOS). Point `--root` at the app itself, not a monorepo parent.
 
@@ -58,6 +58,20 @@ CGO_ENABLED=1 go build -o appstorys-cli ./cmd/appstorys-cli
 ```
 
 Because of cgo, build once per OS and architecture.
+
+## Updates
+
+When a newer version of the CLI is out, every command ends with a line that names it and the command that installs it:
+
+```
+Update available: appstorys-cli 1.0.4 (this is 1.0.3). To update: brew upgrade --cask appstorys-cli
+```
+
+It goes to stderr, so what a script reads from stdout doesn't change. `version` prints it on stdout, and `status --format json` has it in `Update`, for agents. The CLI never updates itself.
+
+The check asks GitHub for the latest release at most once a day, and sends nothing about you, your app or the version you have. Offline, a command waits for it at most 1.5 seconds, once an hour. It is off with `--quiet`, when `CI` is set, in a build from source, and when `APPSTORYS_CLI_NO_UPDATE_CHECK=1` is set.
+
+For the SDK, `sdk.dependency` in `status` says when the app uses an older version than the newest this CLI knows.
 
 ## Quick start
 
@@ -314,7 +328,7 @@ appstorys-cli validate --root ./my-app --fail-on warning --format sarif > appsto
 - **On Flutter, re-run `integrate` after upgrading the CLI.** It updates the `lib/appstorys_screen.dart` an earlier version wrote, or writes it again if it was deleted, and never touches one you edited; `status` (`screen.wrapper`) says which it is. The wrapper reports its screen again after Back and on a tab switch. Each return counts as a new visit, so a campaign on that screen sends `viewed` again. A screen that calls `trackScreen` in its own `initState` instead, as version 1.0.1 and earlier wrote for a stateful screen with a `Stack`, is reported only once and stays as it is: move it to an `AppStorysScreen` by hand if people can come back to it.
 - **`sweep` covers React Native only, and its leads are guesses.** On other platforms it says it didn't check. When 40 leads from real apps were read, about half were real. It misses full screens whose name and folder don't look like a screen's, and events sent through a store, a queue or an injected object. When a file moves or a component is renamed, its lead comes back and the old decision is reported as matching nothing.
 - **Run it in the app's folder.** At the top of a monorepo the CLI names the apps it finds inside and the `--root` to use.
-- **Dependency setup is automated on Android and iOS.** Flutter (`pubspec.yaml`, desugaring) and React Native (npm packages and peer dependencies, Babel plugin, root wrappers, `appstorys.d.ts`) are printed as manual steps by `init`, and again after `--apply`.
+- **Dependency setup is automated on Android and iOS.** Flutter (`pubspec.yaml`, and desugaring before SDK 5.0.4) and React Native (npm packages and peer dependencies, Babel plugin, root wrappers, `appstorys.d.ts`) are printed as manual steps by `init`, and again after `--apply`.
 - **Flutter `init` leaves the user id empty** on SDKs before 5.0.4, where `initialize` takes `(appId, accountId, userId)`: replace `''` with the signed-in user's id, since the SDK tracks nothing for an empty one.
 - **What the import check can't tell.** A file that gets `AppStorys` from a re-export, an alias or a type of its own passes. Where the name could come through a module the CLI can't read (a wildcard import of a library's package in Kotlin, a private Dart package), `status` names the files it didn't check. The Android composables (`overlayElements()`, `Stories`, `Widget`) aren't checked.
 - **`integrate` can't always import `overlayElements()` on Android.** It adds the imports for `AppStorys` and `LaunchedEffect`. It doesn't know the package `overlayElements` is in, so it copies the import from another file of the app, or prints it as a step.

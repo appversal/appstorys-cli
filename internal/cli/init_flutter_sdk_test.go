@@ -64,11 +64,11 @@ func applyFlutterInit(t *testing.T, dir string) string {
 
 const flutterImport = "import 'package:appstorys_sdk_3_0/appstorys.dart';"
 
-// The released SDK (5.0.0–5.0.3, and the 5.0.2 the CLI pins) declares
+// The SDK before 5.0.4 declares
 // initialize(String appId, String accountId, String userId, [onNavigate]): a
 // call with a named token argument does not compile against it.
 func TestPlanInitFlutterCallMatchesReleasedSDK(t *testing.T) {
-	for _, lock := range []string{"", "5.0.2", "5.0.3"} {
+	for _, lock := range []string{"5.0.2", "5.0.3"} {
 		t.Run("lock="+lock, func(t *testing.T) {
 			dir := flutterInitApp(t, "import 'package:flutter/material.dart';\n\nvoid main() {\n  runApp(const MaterialApp());\n}\n", lock)
 			got := applyFlutterInit(t, dir)
@@ -83,11 +83,12 @@ func TestPlanInitFlutterCallMatchesReleasedSDK(t *testing.T) {
 	}
 }
 
-// From 5.0.4 (its pre-releases included) the SDK declares
+// From 5.0.4 (its pre-releases included) the SDK, and so the 5.0.5 the CLI pins
+// for an app without it, declares
 // initialize(String apiKey, [String? userId, onNavigate]).
 func TestPlanInitFlutterCallMatchesAPIKeySDK(t *testing.T) {
-	for _, lock := range []string{"5.0.4-dev.1", "5.0.4-dev.3", "5.0.4", "5.1.0", "6.0.0"} {
-		t.Run(lock, func(t *testing.T) {
+	for _, lock := range []string{"", "5.0.4-dev.1", "5.0.4-dev.3", "5.0.4", "5.0.5", "5.1.0", "6.0.0"} {
+		t.Run("lock="+lock, func(t *testing.T) {
 			dir := flutterInitApp(t, "void main() {\n  runApp(App());\n}\n", lock)
 			got := applyFlutterInit(t, dir)
 			want := "AppStorys.initialize(const String.fromEnvironment('APPSTORYS_API_TOKEN'));"
@@ -239,12 +240,28 @@ func TestInitFlutterPrintsItsSteps(t *testing.T) {
 			t.Errorf("init output lacks %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "add `appstorys_sdk_3_0: 5.0.2` to pubspec.yaml") {
+	if strings.Contains(out, "to pubspec.yaml") {
 		t.Errorf("init asks to add a dependency the app already has:\n%s", out)
 	}
 
 	bare := flutterInitApp(t, "void main() {\n  runApp(App());\n}\n", "")
-	if out := runRootCmd(t, bare, "init"); !strings.Contains(out, "add `appstorys_sdk_3_0: 5.0.2` to pubspec.yaml") {
+	if out := runRootCmd(t, bare, "init"); !strings.Contains(out, "add `appstorys_sdk_3_0: 5.0.5` to pubspec.yaml") {
 		t.Errorf("init output lacks the dependency step for an app without the SDK:\n%s", out)
+	}
+}
+
+// 5.0.4 dropped flutter_local_notifications, the one dependency that needed
+// desugaring, and added setUserId for a login after launch.
+func TestInitFlutterStepsForTheAPIKeySDK(t *testing.T) {
+	for _, lock := range []string{"", "5.0.5"} {
+		out := runRootCmd(t, flutterInitApp(t, "void main() {\n  runApp(App());\n}\n", lock), "init")
+		if strings.Contains(out, "desugaring") {
+			t.Errorf("lock %q: init asks for desugaring, which this SDK doesn't need:\n%s", lock, out)
+		}
+		for _, want := range []string{"APPSTORYS_API_TOKEN", "AppStorys.setUserId"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("lock %q: init output lacks %q:\n%s", lock, want, out)
+			}
+		}
 	}
 }

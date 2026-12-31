@@ -1,8 +1,10 @@
 platform: flutter
-sdk_version: "5.0.2"
-# Its source was compared with 5.0.2's: the same public calls, parameters and
-# types (it adds device-attribute syncing, which trackScreen waits for).
-also_supported: ["5.0.3"]
+sdk_version: "5.0.5"
+# Their source was compared with 5.0.5's: every call below takes the same
+# arguments. Only initialize differs: it takes the app and account ids before
+# 5.0.4 and one API key from then on, and the CLI writes and checks the form of
+# the version the app resolves.
+also_supported: ["5.0.3", "5.0.2"]
 import: package:appstorys_sdk_3_0/appstorys.dart
 receivers: [AppStorys]
 symbols:
@@ -43,7 +45,8 @@ symbols:
   - concept: widget-key
     constructor: ValueKey
     name_arg: {positional: 0}
-reserved_events: [viewed, clicked, closed, "csat captured", "survey captured",
+# dismissed and spin_completed are new since 5.0.3.
+reserved_events: [viewed, clicked, closed, dismissed, spin_completed, "csat captured", "survey captured",
                   shared, SurveySubmitted, SurveyDismissed, ThankYouCTAClicked]
 merged_metadata_keys: [manufacturer, model, os_version, api_level, language, locale,
                        timezone, screen_width_px, screen_height_px, screen_density,

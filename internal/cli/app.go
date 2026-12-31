@@ -20,6 +20,17 @@ type App struct {
 	NoColor    bool
 	Quiet      bool
 	Verbose    bool
+
+	// UpdateNotice waits for the update check and says which newer version of
+	// the CLI is out, or "". Nil when the command wasn't run from the root.
+	UpdateNotice func() string
+}
+
+func (a *App) updateNotice() string {
+	if a.UpdateNotice == nil {
+		return ""
+	}
+	return a.UpdateNotice()
 }
 
 type appContextKey struct{}
