@@ -7,14 +7,16 @@ import (
 	"net/http"
 )
 
-// Existing dashboard endpoints `verify` drives. They need to accept the
-// CLI token (they're SimpleJWT-only today).
+// Endpoints `verify` drives. They are the CLI-namespaced aliases of the
+// dashboard's test-user / screen-capture views (asb cli/urls.py): the CLI
+// uses the /api/v1/cli/ paths so the edge can bypass bot checks for the CLI
+// without exempting the dashboard's own routes.
 const (
-	pathListScreens          = "/api/v1/appinfo/list-screens/"
-	pathListTestUsers        = "/api/v1/users/list-test-users/"
-	pathAddTestUsers         = "/api/v1/users/add-test-users/"
-	pathEnableScreenCapture  = "/api/v1/users/enable-screen-capture/"
-	pathDisableScreenCapture = "/api/v1/users/disable-screen-capture/"
+	pathListScreens          = "/api/v1/cli/list-screens/"
+	pathListTestUsers        = "/api/v1/cli/list-test-users/"
+	pathAddTestUsers         = "/api/v1/cli/add-test-users/"
+	pathEnableScreenCapture  = "/api/v1/cli/enable-screen-capture/"
+	pathDisableScreenCapture = "/api/v1/cli/disable-screen-capture/"
 )
 
 // Screen is one screen on the dashboard. Image changes on every capture

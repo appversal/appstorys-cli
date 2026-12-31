@@ -105,7 +105,7 @@ func newFakeBackend(t *testing.T) *fakeBackend {
 		b.calls[r.URL.Path] = append(b.calls[r.URL.Path], string(body))
 		b.mu.Unlock()
 	}
-	mux.HandleFunc("/api/v1/appinfo/list-screens/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/v1/cli/list-screens/", func(w http.ResponseWriter, r *http.Request) {
 		b.mu.Lock()
 		n := b.listCalls
 		b.listCalls++
@@ -116,7 +116,7 @@ func newFakeBackend(t *testing.T) *fakeBackend {
 		}
 		writeJSON(w, map[string]any{"screenList": list})
 	})
-	mux.HandleFunc("/api/v1/users/list-test-users/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/v1/cli/list-test-users/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"test_users": b.testUsers})
 	})
 	apiKeysPath := "/api/v1/cli/api-keys/"
@@ -167,7 +167,7 @@ func newFakeBackend(t *testing.T) *fakeBackend {
 			http.NotFound(w, r)
 		}
 	})
-	for _, p := range []string{"/api/v1/users/add-test-users/", "/api/v1/users/enable-screen-capture/", "/api/v1/users/disable-screen-capture/"} {
+	for _, p := range []string{"/api/v1/cli/add-test-users/", "/api/v1/cli/enable-screen-capture/", "/api/v1/cli/disable-screen-capture/"} {
 		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
 			record(r)
 			if b.captureRefused && strings.Contains(r.URL.Path, "screen-capture") {
